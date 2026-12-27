@@ -3954,8 +3954,11 @@ function domSafeId(value) {
   return String(value || '').replace(/[^a-zA-Z0-9_-]/g, '_')
 }
 
+// 產生可放進 onclick="..." 的 JS 字串參數。JSON.stringify 會輸出雙引號，
+// 直接放進雙引號屬性會把屬性截斷（按鈕點了沒反應），所以再做 HTML 屬性跳脫。
 function jsArg(value) {
-  return JSON.stringify(String(value == null ? '' : value)).replace(/</g, '\\u003c')
+  return JSON.stringify(String(value == null ? '' : value))
+    .replace(/</g, '\\u003c').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 }
 
 function tenantSourceName(t) {
