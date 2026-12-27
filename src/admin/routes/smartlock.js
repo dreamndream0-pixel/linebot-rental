@@ -5,7 +5,7 @@ const express = require('express')
 const router = express.Router()
 const prisma = require('../../db')
 const { resolveRole } = require('../helpers')
-const { listLocks, parseCreds, buildingsForLandlord, normalizeRoomLabelForBuilding, defaultLockDbFor, inferLockRoomsFromLiveLocks, parseUsage, unpaidTotal, FREE_QUOTA, CHARGE_AMOUNT, syncLockRoomsFromLeases, listLandlordLeases } = require('../../smartlock')
+const { listLocks, parseCreds, buildingsForLandlord, normalizeRoomLabelForBuilding, defaultLockDbFor, inferLockRoomsFromLiveLocks, parseUsage, unpaidTotal, lockSettingsOf, LOCK_SETTINGS_KEY, syncLockRoomsFromLeases, listLandlordLeases } = require('../../smartlock')
 
 // smartlock 功能授權：super 一律可用；房東需被授權 features.smartlock
 async function hasSmartlock(auth) {
@@ -31,6 +31,18 @@ async function authLandlord(req, res) {
   }
   if (!landlordId) { res.status(400).json({ error: '缺少 landlordId（請以房東身分登入或指定 landlordId）' }); return null }
   return { auth, landlordId }
+}
+
+// 0～max 的整數；空值／小數／負數／非數字 → null
+function toWholeNumber(v, max) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null
+  const n = Number(v)
+  return (Number.isInteger(n) && n >= 0 && n <= max) ? n : null
+}
+
+// 台北時區的西元年（與 Bot 計次用的年份一致；伺服器為 UTC 時跨年那 8 小時不會算錯年）
+function taipeiYear() {
+  return Number(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric' }).format(new Date()))
 }
 
 function parseRoomsJson(json) {
@@ -418,15 +430,16 @@ router.get('/admin/api/smartlock/usage', async (req, res) => {
       select: { lockUsage: true, lockRooms: true },
     })
     const usage = parseUsage(landlord)
+    const settings = lockSettingsOf(usage)
     const rooms = parseRoomsJson(landlord && landlord.lockRooms)
-    const year = new Date().getFullYear()
+    const year = taipeiYear()
     // 綁定房間對照：userId → [房間 label]
     const roomsByUser = {}
     Object.keys(rooms).forEach(k => {
       const uid = rooms[k] && rooms[k].userId
       if (uid) { (roomsByUser[uid] = roomsByUser[uid] || []).push(k) }
     })
-    const list = Object.keys(usage).map(uid => {
+    const list = Object.keys(usage).filter(uid => uid !== LOCK_SETTINGS_KEY).map(uid => {
       const u = usage[uid] || {}
       return {
         userId: uid,
@@ -437,7 +450,7 @@ router.get('/admin/api/smartlock/usage', async (req, res) => {
         charges: Array.isArray(u.charges) ? u.charges : [],
       }
     }).sort((a, b) => b.owe - a.owe)
-    res.json({ freeQuota: FREE_QUOTA, chargeAmount: CHARGE_AMOUNT, list })
+    res.json({ freeQuota: settings.freeQuota, chargeAmount: settings.chargeAmount, list })
   } catch (e) { res.status(500).json({ error: e.message }) }
 })
 
@@ -452,9 +465,71 @@ router.post('/admin/api/smartlock/usage/settle', express.json(), async (req, res
       select: { lockUsage: true },
     })
     const usage = parseUsage(landlord)
-    if (!usage[userId]) return res.status(404).json({ error: '找不到該房客用量資料' })
+    if (userId === LOCK_SETTINGS_KEY || !usage[userId]) return res.status(404).json({ error: '找不到該房客用量資料' })
     const charges = (Array.isArray(usage[userId].charges) ? usage[userId].charges : []).map(c => ({ ...c, paid: true }))
     usage[userId].charges = charges
+    await prisma.landlord.update({ where: { id: ctx.landlordId }, data: { lockUsage: JSON.stringify(usage) } })
+    res.json({ ok: true })
+  } catch (e) { res.status(500).json({ error: e.message }) }
+})
+
+// ── 取密碼規則：每年免費次數、超過後每次收費金額（每個房東各自一組）──
+router.post('/admin/api/smartlock/usage/settings', express.json(), async (req, res) => {
+  const ctx = await authLandlord(req, res); if (!ctx) return
+  const freeQuota = toWholeNumber(req.body && req.body.freeQuota, 9999)
+  const chargeAmount = toWholeNumber(req.body && req.body.chargeAmount, 1000000)
+  if (freeQuota === null) return res.status(400).json({ error: '免費次數請填 0～9999 的整數' })
+  if (chargeAmount === null) return res.status(400).json({ error: '每次金額請填 0～1000000 的整數' })
+  try {
+    const landlord = await prisma.landlord.findUnique({ where: { id: ctx.landlordId }, select: { lockUsage: true } })
+    if (!landlord) return res.status(404).json({ error: '找不到房東' })
+    const usage = parseUsage(landlord)
+    usage[LOCK_SETTINGS_KEY] = { freeQuota, chargeAmount }
+    await prisma.landlord.update({ where: { id: ctx.landlordId }, data: { lockUsage: JSON.stringify(usage) } })
+    res.json({ ok: true, freeQuota, chargeAmount })
+  } catch (e) { res.status(500).json({ error: e.message }) }
+})
+
+// ── 手動調整某房客「今年已索取次數」（填 0＝歸零）。只改次數，不新增也不刪除收費記錄 ──
+router.post('/admin/api/smartlock/usage/adjust', express.json(), async (req, res) => {
+  const ctx = await authLandlord(req, res); if (!ctx) return
+  const userId = req.body && req.body.userId
+  const issued = toWholeNumber(req.body && req.body.issued, 9999)
+  if (!userId || userId === LOCK_SETTINGS_KEY) return res.status(400).json({ error: '缺少 userId' })
+  if (issued === null) return res.status(400).json({ error: '次數請填 0～9999 的整數' })
+  try {
+    const landlord = await prisma.landlord.findUnique({ where: { id: ctx.landlordId }, select: { lockUsage: true } })
+    const usage = parseUsage(landlord)
+    const u = usage[userId]
+    if (!u) return res.status(404).json({ error: '找不到該房客用量資料' })
+    u.year = taipeiYear()
+    u.issued = issued
+    // 今日快取的「第 n 次」不可高於調整後的次數，否則當日重發密碼時會把舊次數寫回來
+    if (u.todayData && typeof u.todayData.n === 'number' && u.todayData.n > issued) u.todayData.n = issued
+    await prisma.landlord.update({ where: { id: ctx.landlordId }, data: { lockUsage: JSON.stringify(usage) } })
+    res.json({ ok: true, issued })
+  } catch (e) { res.status(500).json({ error: e.message }) }
+})
+
+// ── 刪除某房客的單筆收費記錄（以序號＋日期＋金額比對，資料已變動就拒絕，避免刪錯筆）──
+router.post('/admin/api/smartlock/usage/charge-delete', express.json(), async (req, res) => {
+  const ctx = await authLandlord(req, res); if (!ctx) return
+  const b = req.body || {}
+  const index = toWholeNumber(b.index, 100000)
+  if (!b.userId || b.userId === LOCK_SETTINGS_KEY) return res.status(400).json({ error: '缺少 userId' })
+  if (index === null) return res.status(400).json({ error: '缺少收費記錄序號' })
+  try {
+    const landlord = await prisma.landlord.findUnique({ where: { id: ctx.landlordId }, select: { lockUsage: true } })
+    const usage = parseUsage(landlord)
+    const u = usage[b.userId]
+    if (!u) return res.status(404).json({ error: '找不到該房客用量資料' })
+    const charges = Array.isArray(u.charges) ? u.charges.slice() : []
+    const c = charges[index]
+    if (!c || String(c.date || '') !== String(b.date || '') || Number(c.amount || 0) !== Number(b.amount || 0)) {
+      return res.status(409).json({ error: '收費記錄已變動，請重新開啟「用量／帳款」後再試' })
+    }
+    charges.splice(index, 1)
+    u.charges = charges
     await prisma.landlord.update({ where: { id: ctx.landlordId }, data: { lockUsage: JSON.stringify(usage) } })
     res.json({ ok: true })
   } catch (e) { res.status(500).json({ error: e.message }) }

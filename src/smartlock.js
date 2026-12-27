@@ -12,10 +12,25 @@ const { findLineTenant } = require('./tenantStore')
 const TTLOCK_BASE = 'https://euapi.ttlock.com'
 // 密碼鎖算式版本：算式修正時 +1，使當日已快取（用舊算式產生）的密碼會自動重算為正確碼
 const KEYPAD_FORMULA_VERSION = 2
-const FREE_QUOTA = 3          // 每年免費次數
-const CHARGE_AMOUNT = 100     // 超過後每次系統作業處理費（元）
+const FREE_QUOTA = 3          // 每年免費次數（預設值；房東可在後台「用量／帳款」調整）
+const CHARGE_AMOUNT = 100     // 超過後每次系統作業處理費（元，預設值；同上可調整）
+// 房東自訂的取密碼規則存在 lockUsage JSON 的這個保留鍵下（LINE userId 一律以 U 開頭，不會相撞）
+const LOCK_SETTINGS_KEY = '__settings'
+// 取出房東的取密碼規則（未設定或不合法時用預設值）
+function lockSettingsOf(usage) {
+  const raw = usage && usage[LOCK_SETTINGS_KEY]
+  const s = (raw && typeof raw === 'object') ? raw : {}
+  const int = (v, def, max) => {
+    const n = Number(v)
+    return (v !== null && v !== undefined && v !== '' && Number.isInteger(n) && n >= 0 && n <= max) ? n : def
+  }
+  return { freeQuota: int(s.freeQuota, FREE_QUOTA, 9999), chargeAmount: int(s.chargeAmount, CHARGE_AMOUNT, 1000000) }
+}
 // 卡片共用說明文字
-const POLICY_TEXT = `合約期間內，免費索取 ${FREE_QUOTA} 次密碼，第 ${FREE_QUOTA + 1} 次起，每次酌收系統作業處理費 $${CHARGE_AMOUNT} 元。`
+function policyText(settings) {
+  if (settings.chargeAmount <= 0) return '合約期間內可免費索取密碼。'
+  return `合約期間內，免費索取 ${settings.freeQuota} 次密碼，第 ${settings.freeQuota + 1} 次起，每次酌收系統作業處理費 $${settings.chargeAmount} 元。`
+}
 const KEY_REMINDER = '🔑 提醒您！出房門務必記得帶鑰匙。'
 
 // 由 charges 計算累計金額與待收
@@ -670,6 +685,7 @@ async function handleTenantPasscodePrompt(landlordId, lineUserId) {
   const today = taipeiDateStr()
   const year = Number(today.slice(0, 4))
   const usage = parseUsage(landlord)
+  const settings = lockSettingsOf(usage)
   const u = usage[lineUserId] || {}
   const alreadyToday = !!(u.todayDate === today && u.todayData)
   const issuedThisYear = (u.year === year) ? (u.issued || 0) : 0
@@ -682,10 +698,12 @@ async function handleTenantPasscodePrompt(landlordId, lineUserId) {
     thisColor = '#3A8A5A'
   } else {
     const n = issuedThisYear + 1
-    const charged = n > FREE_QUOTA
+    const charged = settings.chargeAmount > 0 && n > settings.freeQuota
     thisText = charged
-      ? `本次為第 ${n} 次，需收取系統作業處理費 $${CHARGE_AMOUNT} 元。`
-      : `本次為第 ${n} 次，免費（尚餘 ${Math.max(0, FREE_QUOTA - n)} 次免費）。`
+      ? `本次為第 ${n} 次，需收取系統作業處理費 $${settings.chargeAmount} 元。`
+      : (settings.chargeAmount > 0
+        ? `本次為第 ${n} 次，免費（尚餘 ${Math.max(0, settings.freeQuota - n)} 次免費）。`
+        : `本次為第 ${n} 次，免費。`)
     thisColor = charged ? '#C0504D' : '#3A8A5A'
   }
 
@@ -717,7 +735,7 @@ async function handleTenantPasscodePrompt(landlordId, lineUserId) {
           ]},
           { type: 'separator', margin: 'md' },
           { type: 'text', text: thisText, size: 'sm', color: thisColor, wrap: true, margin: 'md', weight: 'bold' },
-          { type: 'text', text: POLICY_TEXT, size: 'xs', color: '#999999', wrap: true, margin: 'md' },
+          { type: 'text', text: policyText(settings), size: 'xs', color: '#999999', wrap: true, margin: 'md' },
           { type: 'text', text: KEY_REMINDER, size: 'xs', color: '#C9913A', wrap: true, margin: 'sm' },
         ],
       },
@@ -769,7 +787,13 @@ async function handleTenantPasscode(landlordId, lineUserId) {
   const matchedSig = matchedKeys.join(',')
 
   const usage = parseUsage(landlord)
+  const settings = lockSettingsOf(usage)
   const u = usage[lineUserId] || {}
+  // 今日那筆收費的實際金額（規則事後調整時，仍顯示當時記帳的金額）
+  const todayChargeAmount = () => {
+    const c = (Array.isArray(u.charges) ? u.charges : []).filter(x => x && x.date === today).pop()
+    return c ? (c.amount || 0) : settings.chargeAmount
+  }
 
   // 同一天重複索取，且綁定房間沒變 → 回同一組密碼，不計次、不重複收費
   // 若房間有變（換房）→ 重新產生新房間密碼，但沿用今天的計次，不重複計費
@@ -786,7 +810,7 @@ async function handleTenantPasscode(landlordId, lineUserId) {
     // 密碼算式版本相符才沿用快取；算式修正後（fv 提升）今日已取過者會重算為正確碼，但沿用計次不重複收費
     const fvOk = (u.todayData.fv || 1) === KEYPAD_FORMULA_VERSION
     if (entries && entries.length && cachedSig === matchedSig && fvOk) {
-      return renderPasscodeReply(who, entries, today, u.todayData.n, u.todayData.charged)
+      return renderPasscodeReply(who, entries, today, u.todayData.n, u.todayData.charged, settings, todayChargeAmount())
     }
     reissue = true  // 換房／快取格式不符／算式版本更新 → 重新產生，但不重複計次/收費
   }
@@ -838,17 +862,19 @@ async function handleTenantPasscode(landlordId, lineUserId) {
   })
 
   // 計次／計費（換房重發時沿用今天的次數，不重複計費）
-  let n, charged, charges
+  let n, charged, charges, chargedAmount
   if (reissue) {
     n = u.todayData.n
     charged = u.todayData.charged
     charges = Array.isArray(u.charges) ? u.charges.slice() : []
+    chargedAmount = todayChargeAmount()
   } else {
     const issuedBase = (u.year === year) ? (u.issued || 0) : 0
     n = issuedBase + 1
-    charged = n > FREE_QUOTA
+    charged = settings.chargeAmount > 0 && n > settings.freeQuota
     charges = (u.year === year && Array.isArray(u.charges)) ? u.charges.slice() : []
-    if (charged) charges.push({ date: today, amount: CHARGE_AMOUNT, paid: false })
+    if (charged) charges.push({ date: today, amount: settings.chargeAmount, paid: false })
+    chargedAmount = settings.chargeAmount
   }
 
   usage[lineUserId] = {
@@ -863,11 +889,13 @@ async function handleTenantPasscode(landlordId, lineUserId) {
     await prisma.landlord.update({ where: { id: landlordId }, data: { lockUsage: JSON.stringify(usage) } })
   } catch (e) { console.error('更新門鎖用量失敗:', e.message) }
 
-  return renderPasscodeReply(who, entries, today, n, charged)
+  return renderPasscodeReply(who, entries, today, n, charged, settings, chargedAmount)
 }
 
 // 組回覆訊息（Flex 卡片，風格比照租金/水電繳費提醒）
-function renderPasscodeReply(who, entries, today, n, charged) {
+function renderPasscodeReply(who, entries, today, n, charged, settings, chargedAmount) {
+  settings = settings || { freeQuota: FREE_QUOTA, chargeAmount: CHARGE_AMOUNT }
+  if (chargedAmount === undefined || chargedAmount === null) chargedAmount = settings.chargeAmount
   const rows = entries.map(e => ({
     type: 'box', layout: 'baseline', margin: 'md', contents: [
       { type: 'text', text: e.label, size: 'sm', color: '#999999', flex: 4, wrap: true },
@@ -876,8 +904,10 @@ function renderPasscodeReply(who, entries, today, n, charged) {
     ],
   }))
   const feeText = charged
-    ? `⚠️ 本年度第 ${n} 次索取，已收取作業費 ${CHARGE_AMOUNT} 元並記入帳款。`
-    : `本年度第 ${n} 次（每年前 ${FREE_QUOTA} 次免費，尚餘 ${Math.max(0, FREE_QUOTA - n)} 次）`
+    ? `⚠️ 本年度第 ${n} 次索取，已收取作業費 ${chargedAmount} 元並記入帳款。`
+    : (settings.chargeAmount > 0
+      ? `本年度第 ${n} 次（每年前 ${settings.freeQuota} 次免費，尚餘 ${Math.max(0, settings.freeQuota - n)} 次）`
+      : `本年度第 ${n} 次（免費）`)
   const altPw = entries.map(e => `${e.label}：${e.value}`).join('\n')
   return {
     type: 'flex',
@@ -938,4 +968,6 @@ module.exports = {
   buildingLabelOf,
   FREE_QUOTA,
   CHARGE_AMOUNT,
+  LOCK_SETTINGS_KEY,
+  lockSettingsOf,
 }
