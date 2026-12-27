@@ -439,17 +439,41 @@ router.get('/admin/api/smartlock/usage', async (req, res) => {
       const uid = rooms[k] && rooms[k].userId
       if (uid) { (roomsByUser[uid] = roomsByUser[uid] || []).push(k) }
     })
+    // 棟別名稱與排序（依門鎖管理的棟別順序）；房間鍵＝「棟別代號_房號」
+    const buildings = await buildingsForLandlord(ctx.landlordId)
+    const bIndex = new Map((buildings || []).map((b, i) => [b.id, { label: b.label, order: i }]))
+    const cmpRoom = (a, b) => String(a).localeCompare(String(b), 'zh-Hant', { numeric: true })
+    const roomInfoOf = (key) => {
+      const i = key.indexOf('_')
+      const buildingId = i > 0 ? key.slice(0, i) : ''
+      const b = bIndex.get(buildingId)
+      return {
+        key, buildingId,
+        buildingLabel: b ? b.label : (buildingId || ''),
+        buildingOrder: b ? b.order : 9998,
+        roomNo: i > 0 ? key.slice(i + 1) : key,
+      }
+    }
+    const cmpRoomInfo = (a, b) => (a.buildingOrder - b.buildingOrder) || cmpRoom(a.buildingLabel, b.buildingLabel) || cmpRoom(a.roomNo, b.roomNo)
     const list = Object.keys(usage).filter(uid => uid !== LOCK_SETTINGS_KEY).map(uid => {
       const u = usage[uid] || {}
       return {
         userId: uid,
         name: u.name || '',
         rooms: roomsByUser[uid] || [],
+        // 綁定的房間（依棟別、房號排序）；第一筆為分類依據
+        roomInfo: (roomsByUser[uid] || []).map(roomInfoOf).sort(cmpRoomInfo),
         issuedThisYear: (u.year === year) ? (u.issued || 0) : 0,
         owe: unpaidTotal(u.charges),
         charges: Array.isArray(u.charges) ? u.charges : [],
       }
-    }).sort((a, b) => b.owe - a.owe)
+    }).sort((a, b) => {
+      // 依棟別 → 房號排序；未綁定房間的排最後（其中待收多的在前）
+      const ra = a.roomInfo[0], rb = b.roomInfo[0]
+      if (ra && rb) return cmpRoomInfo(ra, rb) || cmpRoom(a.name, b.name)
+      if (ra || rb) return ra ? -1 : 1
+      return (b.owe - a.owe) || cmpRoom(a.name, b.name)
+    })
     res.json({ freeQuota: settings.freeQuota, chargeAmount: settings.chargeAmount, list })
   } catch (e) { res.status(500).json({ error: e.message }) }
 })

@@ -6307,15 +6307,29 @@ function lmRenderUsage(d) {
   var list = d.list || []
   var inp = 'width:64px;padding:5px 6px;border:1px solid #DDD;border-radius:6px;font-size:13px;text-align:right;'
   var sbtn = 'width:auto;padding:5px 10px;font-size:11px;flex-shrink:0;'
+  // 依棟別分類：後端已照「棟別 → 房號」排好，這裡在棟別變換時插入分類標題
+  var groupCount = {}
+  function lmUsageGroupOf(t) { var r = t.roomInfo && t.roomInfo[0]; return r ? (r.buildingLabel || '其他') : '未綁定房間' }
+  list.forEach(function(t){ var g = lmUsageGroupOf(t); groupCount[g] = (groupCount[g] || 0) + 1 })
+  var lastGroup = null
   var rows = list.length
     ? list.map(function(t, i){
+        var g = lmUsageGroupOf(t)
+        var header = ''
+        if (g !== lastGroup) {
+          lastGroup = g
+          header = '<div style="background:#F4F0E8;color:#5A5346;font-weight:700;font-size:12px;padding:6px 10px;border-radius:8px;margin-top:12px;">' + esc(g) + '<span style="font-weight:400;color:#9A927F;margin-left:6px;">' + groupCount[g] + ' 位</span></div>'
+        }
+        var r0 = t.roomInfo && t.roomInfo[0]
+        var roomBadge = r0 ? '<span style="display:inline-block;background:#EEF2EC;color:#4A6741;font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;margin-right:6px;">' + esc(r0.roomNo) + '</span>' : ''
+        var otherRooms = (t.roomInfo || []).slice(1).map(function(r){ return (r.buildingLabel ? r.buildingLabel + ' ' : '') + r.roomNo })
         var oweBadge = t.owe > 0
           ? '<span style="background:#FBEDED;color:#C55;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;">待收 $' + t.owe + '</span>'
           : '<span style="color:#bbb;font-size:11px;">已結清</span>'
-        return '<div style="border-bottom:1px solid #eee;padding:10px 0;">' +
+        return header + '<div style="border-bottom:1px solid #eee;padding:10px 0;">' +
           '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
             '<div style="min-width:0;">' +
-              '<div style="font-weight:700;font-size:14px;">' + esc(t.name || '(未命名)') + (t.rooms && t.rooms.length ? '<span style="font-weight:400;font-size:11px;color:#999;margin-left:6px;">' + esc(t.rooms.join('、')) + '</span>' : '') + '</div>' +
+              '<div style="font-weight:700;font-size:14px;">' + roomBadge + esc(t.name || '(未命名)') + (otherRooms.length ? '<span style="font-weight:400;font-size:11px;color:#999;margin-left:6px;">另綁 ' + esc(otherRooms.join('、')) + '</span>' : '') + '</div>' +
               '<div style="font-size:11px;color:#999;font-family:monospace;word-break:break-all;">' + esc(t.userId) + '</div>' +
             '</div>' +
             (t.owe > 0 ? '<button class="btn" style="' + sbtn + 'background:#3A8A5A;" onclick="lmSettle(' + i + ')">結清</button>' : '') +
