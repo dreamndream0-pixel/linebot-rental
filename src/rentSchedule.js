@@ -144,13 +144,20 @@ function buildRentSchedule(lease, rentPayments, opts = {}) {
   while (!opts.skipGenerated && periodStart <= leaseEnd && guard < 120) {
     guard += 1
     const nextStart = addMonths(periodStart, months)
-    const periodEnd = new Date(Math.min(nextStart.getTime() - 86400000, leaseEnd.getTime()))
+    const fullEnd = new Date(nextStart.getTime() - 86400000)            // 未截斷時的整期迄日
+    const periodEnd = new Date(Math.min(fullEnd.getTime(), leaseEnd.getTime()))
     if (!genOverlapsStored(periodStart, periodEnd)) {
       // 預設應繳日期：期別起始日前 3 天（CONTRACT_START 模式維持＝期別起始日）
       const due = lease.paymentDueMode === 'CONTRACT_START'
         ? new Date(periodStart)
         : new Date(periodStart.getTime() - 3 * 86400000)
-      const amount = effectiveRent(lease) * months
+      // 整期租金；若最後一期被租約迄日截斷，依「實際天數 ÷ 該期整期天數」比例計費
+      let amount = effectiveRent(lease) * months
+      if (periodEnd.getTime() < fullEnd.getTime()) {
+        const fullDays = Math.round((startOfDay(fullEnd).getTime() - startOfDay(periodStart).getTime()) / 86400000) + 1
+        const actualDays = Math.round((startOfDay(periodEnd).getTime() - startOfDay(periodStart).getTime()) / 86400000) + 1
+        if (fullDays > 0 && actualDays < fullDays) amount = Math.round(amount * actualDays / fullDays)
+      }
       rows.push({
         id: null,
         index: 0,
