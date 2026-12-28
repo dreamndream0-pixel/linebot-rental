@@ -21,7 +21,10 @@ const today = '2026-11-19'
 test('parsePaymentBody: itemId 形式', () => {
   const r = parsePaymentBody({ itemId: 'rp:a', paidAmount: 15000, paidDate: '2026-11-16' }, today)
   assert.equal(r.ok, true)
-  assert.deepEqual(r.value, { itemId: 'rp:a', paidAmount: 15000, paidDate: '2026-11-16' })
+  assert.deepEqual(r.value, { itemId: 'rp:a', paidAmount: 15000, paidDate: '2026-11-16', payMethod: '匯款', notify: true })
+  const c = parsePaymentBody({ itemId: 'rp:a', paidAmount: 1, paidDate: '2026-11-16', payMethod: '現金', notify: false }, today)
+  assert.equal(c.value.payMethod, '現金'); assert.equal(c.value.notify, false)
+  assert.equal(parsePaymentBody({ itemId: 'rp:a', paidAmount: 1, paidDate: '2026-11-16', payMethod: 'x' }, today).ok, false)
 })
 
 test('parsePaymentBody: paidAmount 不合法', () => {

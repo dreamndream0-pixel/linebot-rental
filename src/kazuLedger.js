@@ -73,7 +73,7 @@ router.get('/ledger/pending', async (req, res) => {
   }
 })
 
-// ── POST /api/kazu/ledger/payment：登記收款（不推播 LINE、不刪資料、不改金額／合約）──
+// ── POST /api/kazu/ledger/payment：登記收款（預設推播收款確認給房客；不刪資料、不改金額／合約）──
 function fail(status, body) {
   return Object.assign(new Error(body.error), { status, body })
 }
@@ -116,7 +116,7 @@ function alreadyPaid(paidAmount, paidDate, settled) {
   return fail(409, { error: 'already_paid', existing: { paidAmount: paidAmount || 0, paidDate: ymd(paidDate), settled: !!settled } })
 }
 
-async function payUtility(tx, lease, reading, { paidAmount, paidDate }) {
+async function payUtility(tx, lease, reading, { paidAmount, paidDate, payMethod }) {
   if ((reading.paidAmount || 0) > 0 || reading.paidDate) throw alreadyPaid(reading.paidAmount, reading.paidDate, false)
   if ((reading.amount || 0) > 0 && paidAmount <= 0) throw fail(400, { error: 'paidAmount must be positive' })
   const date = new Date(`${paidDate}T00:00:00Z`)
@@ -137,7 +137,7 @@ async function payUtility(tx, lease, reading, { paidAmount, paidDate }) {
   })
   if (existingRecord) await tx.managementRecord.update({ where: { id: existingRecord.id }, data: recordData })
   else await tx.managementRecord.create({ data: recordData })
-  const updated = await tx.utilityReading.update({ where: { id: reading.id }, data: { paidAmount, paidDate: date } })
+  const updated = await tx.utilityReading.update({ where: { id: reading.id }, data: { paidAmount, paidDate: date, payMethod: payMethod || null } })
   const itemId = `ur:${reading.id}`
   await auditRow(tx, { itemId, leaseId: lease.id, kind: 'utility', paidAmount, paidDate, result: 'ok' })
   return itemFromRow(lease, {
@@ -150,7 +150,7 @@ async function payUtility(tx, lease, reading, { paidAmount, paidDate }) {
 }
 
 // payment = 既有 RentPayment；null 時以 row（排程期別）新建
-async function payRent(tx, lease, kind, payment, row, { paidAmount, paidDate }) {
+async function payRent(tx, lease, kind, payment, row, { paidAmount, paidDate, payMethod }) {
   if (payment && ((payment.paidAmount || 0) > 0 || payment.paidDate || payment.settled)) {
     throw alreadyPaid(payment.paidAmount, payment.paidDate, payment.settled)
   }
@@ -170,7 +170,7 @@ async function payRent(tx, lease, kind, payment, row, { paidAmount, paidDate }) 
     },
   })
   const saved = payment
-    ? await tx.rentPayment.update({ where: { id: payment.id }, data: { paidAmount, paidDate: date, recordId: record.id } })
+    ? await tx.rentPayment.update({ where: { id: payment.id }, data: { paidAmount, paidDate: date, payMethod: payMethod || null, recordId: record.id } })
     : await tx.rentPayment.create({
       data: {
         leaseId: lease.id,
@@ -181,6 +181,7 @@ async function payRent(tx, lease, kind, payment, row, { paidAmount, paidDate }) 
         amount: row.amount,
         paidAmount,
         paidDate: date,
+        payMethod: payMethod || null,
         note: kind === 'parking' ? `汽車位租金${lease.parkingSpotId ? ` ${lease.parkingSpotId}` : ''}` : null,
       },
     })
@@ -195,6 +196,36 @@ async function payRent(tx, lease, kind, payment, row, { paidAmount, paidDate }) 
     amountDue: saved.amount || 0,
     paidAmount: saved.paidAmount || 0,
   }, saved.dueDate)
+}
+
+// 收款確認推播：沿用後台「收款確認」卡片；不丟例外，回傳 { status, message }
+async function sendReceipt(prisma, item, pay) {
+  try {
+    const { pushToLeaseTenant, rentReceiptFlex, utilReceiptFlex } = require('./leaseReminder')
+    const id = String(item.itemId).slice(3)
+    const isUtil = item.kind === 'utility'
+    const row = isUtil
+      ? await prisma.utilityReading.findUnique({ where: { id } })
+      : await prisma.rentPayment.findUnique({ where: { id } })
+    const lease = row && await prisma.lease.findUnique({ where: { id: row.leaseId }, include: { managedProperty: true } })
+    if (!lease) return { status: 'error', message: '找不到租約' }
+    if (!lease.lineUserId) return { status: 'no_line', message: '此租約尚未綁定 LINE 租客，未推播' }
+    const data = {
+      ...lease, managedTitle: lease.managedProperty ? lease.managedProperty.title : '',
+      paidAmount: pay.paidAmount, paidDateStr: pay.paidDate, payMethod: pay.payMethod,
+    }
+    let message
+    if (isUtil) { data.reading = row; message = utilReceiptFlex(data) } else {
+      data.isParking = item.kind === 'parking'
+      data.periodStartStr = ymd(row.periodStart)
+      data.periodEndStr = ymd(row.periodEnd)
+      message = rentReceiptFlex(data)
+    }
+    const r = await pushToLeaseTenant(lease, message)
+    return { status: 'ok', message: '已推播收款確認', via: r.via }
+  } catch (e) {
+    return { status: 'error', message: e.message }
+  }
 }
 
 router.post('/ledger/payment', express.json(), async (req, res) => {
@@ -242,7 +273,10 @@ router.post('/ledger/payment', express.json(), async (req, res) => {
       const lease = saved && await prisma.lease.findUnique({ where: { id: saved.leaseId } })
       if (lease) ragic = await writebackRentPayment(lease, saved, { isParking: item.kind === 'parking' })
     }
-    res.json({ ok: true, item, ragic })
+    // 推播「收款確認」給房客（notify:false 可關閉）；推播失敗不影響已登記的收款，結果一併回傳
+    let notify = { status: 'skipped' }
+    if (pay.notify) notify = await sendReceipt(prisma, item, pay)
+    res.json({ ok: true, item, ragic, notify })
   } catch (e) {
     if (e.status) return res.status(e.status).json(e.body)
     console.error('KAZU 登記收款失敗:', e.message)

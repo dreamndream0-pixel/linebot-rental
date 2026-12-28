@@ -1,5 +1,6 @@
 // src/kazuLedgerParse.js — KAZU 對帳 API 的純函式（只用 Node 內建模組，不碰資料庫／express）
 const KINDS = ['rent', 'parking', 'utility']
+const PAY_METHODS = ['匯款', '現金', 'LINE Pay', '其他']
 
 function isValidYmd(s) {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
@@ -48,7 +49,10 @@ function parsePaymentBody(body, todayYmd) {
   } else {
     return { ok: false, error: 'itemId or leaseId+kind+period required' }
   }
-  return { ok: true, value: { itemId, paidAmount, paidDate } }
+  // 收款方式預設「匯款」；notify 預設 true（登記後推播收款確認給房客），明確傳 false 才不推
+  const payMethod = b.payMethod === undefined || b.payMethod === null || b.payMethod === '' ? '匯款' : b.payMethod
+  if (!PAY_METHODS.includes(payMethod)) return { ok: false, error: 'invalid payMethod' }
+  return { ok: true, value: { itemId, paidAmount, paidDate, payMethod, notify: b.notify !== false } }
 }
 
-module.exports = { KINDS, isValidYmd, parseItemId, parsePaymentBody }
+module.exports = { KINDS, PAY_METHODS, isValidYmd, parseItemId, parsePaymentBody }
