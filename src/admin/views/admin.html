@@ -6244,47 +6244,96 @@ async function lmShowUsage() {
 }
 
 var LM_USAGE = null   // 最近一次載入的用量資料；列上的按鈕以序號回查，避免把 userId 塞進 onclick
+var LM_USAGE_TAB = null   // 用量視窗目前選的棟別分頁（棟別名稱；重新載入後沿用）
+
+// 房客歸屬的棟別：以第一間綁定的房間為準；沒綁房間 → 「未綁定房間」
+function lmUsageGroupOf(t) { var r = t.roomInfo && t.roomInfo[0]; return r ? (r.buildingLabel || '其他') : '未綁定房間' }
+
+// 有記錄的棟別（後端已照棟別順序排好，未綁定在最後）
+function lmUsageGroups() {
+  var groups = [], byLabel = {}
+  ;((LM_USAGE && LM_USAGE.list) || []).forEach(function(t){
+    var g = lmUsageGroupOf(t)
+    if (!byLabel[g]) { byLabel[g] = { label: g, count: 0, owe: 0 }; groups.push(byLabel[g]) }
+    byLabel[g].count += 1
+    byLabel[g].owe += Number(t.owe || 0)
+  })
+  return groups
+}
+
+// 目前分頁：沿用上次選的；第一次開啟時跟門鎖管理正在看的棟別一致；都沒有就選第一個
+function lmUsageCurrentTab(groups) {
+  if (groups.some(function(g){ return g.label === LM_USAGE_TAB })) return LM_USAGE_TAB
+  var cur = (LOCKMGR.buildings || []).find(function(b){ return b.id === LOCKMGR.curBldg })
+  LM_USAGE_TAB = (cur && groups.some(function(g){ return g.label === cur.label })) ? cur.label : (groups.length ? groups[0].label : null)
+  return LM_USAGE_TAB
+}
+
+// 最上方的棟別分頁（樣式比照門鎖管理的棟別切換）
+function lmUsageTabsHtml() {
+  var groups = lmUsageGroups()
+  if (!groups.length) return ''
+  var curTab = lmUsageCurrentTab(groups)
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">' +
+    groups.map(function(g, gi){
+      var on = g.label === curTab
+      return '<button onclick="lmUsageSelectTab(' + gi + ')" style="width:auto;padding:7px 12px;font-size:13px;border-radius:8px;cursor:pointer;border:1.5px solid ' +
+        (on ? '#6B5A9A' : '#DDD') + ';background:' + (on ? '#6B5A9A' : '#fff') + ';color:' + (on ? '#fff' : '#555') + ';font-weight:' + (on ? '700' : '400') + ';">' +
+        esc(g.label) + '<span style="font-size:11px;font-weight:400;margin-left:5px;opacity:.8;">' + g.count + '</span>' +
+        (g.owe > 0 ? '<span title="有待收帳款" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#E0605A;margin-left:5px;vertical-align:middle;"></span>' : '') +
+        '</button>'
+    }).join('') +
+  '</div>'
+}
+
+function lmUsageSelectTab(gi) {
+  var g = lmUsageGroups()[gi]; if (!g) return
+  LM_USAGE_TAB = g.label
+  // 只重繪分頁與清單，上方「取密碼規則」輸入中的數字不會被清掉
+  var tabs = document.getElementById('lmUsageTabs'); if (tabs) tabs.innerHTML = lmUsageTabsHtml()
+  var body = document.getElementById('lmUsageBody'); if (body) body.innerHTML = lmUsageBodyHtml()
+}
+
+// 目前分頁那一棟的房客清單（依房號排序；序號 i 為整份清單的位置，供按鈕回查）
+function lmUsageBodyHtml() {
+  var list = (LM_USAGE && LM_USAGE.list) || []
+  if (!list.length) return '<div style="color:#999;text-align:center;padding:16px;font-size:13px;">尚無取密碼記錄</div>'
+  var curTab = lmUsageCurrentTab(lmUsageGroups())
+  return list.map(function(t, i){
+    if (lmUsageGroupOf(t) !== curTab) return ''
+    return lmUsageRowHtml(t, i)
+  }).join('')
+}
+
+function lmUsageRowHtml(t, i) {
+  var inp = 'width:64px;padding:5px 6px;border:1px solid #DDD;border-radius:6px;font-size:13px;text-align:right;'
+  var sbtn = 'width:auto;padding:5px 10px;font-size:11px;flex-shrink:0;'
+  var r0 = t.roomInfo && t.roomInfo[0]
+  var roomBadge = r0 ? '<span style="display:inline-block;background:#EEF2EC;color:#4A6741;font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;margin-right:6px;">' + esc(r0.roomNo) + '</span>' : ''
+  var otherRooms = (t.roomInfo || []).slice(1).map(function(r){ return (r.buildingLabel ? r.buildingLabel + ' ' : '') + r.roomNo })
+  var oweBadge = t.owe > 0
+    ? '<span style="background:#FBEDED;color:#C55;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;">待收 $' + t.owe + '</span>'
+    : '<span style="color:#bbb;font-size:11px;">已結清</span>'
+  return '<div style="border-bottom:1px solid #eee;padding:10px 0;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
+      '<div style="min-width:0;">' +
+        '<div style="font-weight:700;font-size:14px;">' + roomBadge + esc(t.name || '(未命名)') + (otherRooms.length ? '<span style="font-weight:400;font-size:11px;color:#999;margin-left:6px;">另綁 ' + esc(otherRooms.join('、')) + '</span>' : '') + '</div>' +
+        '<div style="font-size:11px;color:#999;font-family:monospace;word-break:break-all;">' + esc(t.userId) + '</div>' +
+      '</div>' +
+      (t.owe > 0 ? '<button class="btn" style="' + sbtn + 'background:#3A8A5A;" onclick="lmSettle(' + i + ')">結清</button>' : '') +
+    '</div>' +
+    '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:#666;">' +
+      '今年索取 <input id="lmIssued_' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + Number(t.issuedThisYear || 0) + '" style="' + inp + '"> 次' +
+      '<button class="btn" style="' + sbtn + 'background:#5A7D8C;" onclick="lmAdjustIssued(' + i + ')">更新次數</button>' +
+      oweBadge +
+    '</div>' + lmChargesDetail(t.charges, i) +
+  '</div>'
+}
 
 function lmRenderUsage(d) {
   LM_USAGE = d
-  var list = d.list || []
   var inp = 'width:64px;padding:5px 6px;border:1px solid #DDD;border-radius:6px;font-size:13px;text-align:right;'
   var sbtn = 'width:auto;padding:5px 10px;font-size:11px;flex-shrink:0;'
-  // 依棟別分類：後端已照「棟別 → 房號」排好，這裡在棟別變換時插入分類標題
-  var groupCount = {}
-  function lmUsageGroupOf(t) { var r = t.roomInfo && t.roomInfo[0]; return r ? (r.buildingLabel || '其他') : '未綁定房間' }
-  list.forEach(function(t){ var g = lmUsageGroupOf(t); groupCount[g] = (groupCount[g] || 0) + 1 })
-  var lastGroup = null
-  var rows = list.length
-    ? list.map(function(t, i){
-        var g = lmUsageGroupOf(t)
-        var header = ''
-        if (g !== lastGroup) {
-          lastGroup = g
-          header = '<div style="background:#F4F0E8;color:#5A5346;font-weight:700;font-size:12px;padding:6px 10px;border-radius:8px;margin-top:12px;">' + esc(g) + '<span style="font-weight:400;color:#9A927F;margin-left:6px;">' + groupCount[g] + ' 位</span></div>'
-        }
-        var r0 = t.roomInfo && t.roomInfo[0]
-        var roomBadge = r0 ? '<span style="display:inline-block;background:#EEF2EC;color:#4A6741;font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;margin-right:6px;">' + esc(r0.roomNo) + '</span>' : ''
-        var otherRooms = (t.roomInfo || []).slice(1).map(function(r){ return (r.buildingLabel ? r.buildingLabel + ' ' : '') + r.roomNo })
-        var oweBadge = t.owe > 0
-          ? '<span style="background:#FBEDED;color:#C55;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;">待收 $' + t.owe + '</span>'
-          : '<span style="color:#bbb;font-size:11px;">已結清</span>'
-        return header + '<div style="border-bottom:1px solid #eee;padding:10px 0;">' +
-          '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">' +
-            '<div style="min-width:0;">' +
-              '<div style="font-weight:700;font-size:14px;">' + roomBadge + esc(t.name || '(未命名)') + (otherRooms.length ? '<span style="font-weight:400;font-size:11px;color:#999;margin-left:6px;">另綁 ' + esc(otherRooms.join('、')) + '</span>' : '') + '</div>' +
-              '<div style="font-size:11px;color:#999;font-family:monospace;word-break:break-all;">' + esc(t.userId) + '</div>' +
-            '</div>' +
-            (t.owe > 0 ? '<button class="btn" style="' + sbtn + 'background:#3A8A5A;" onclick="lmSettle(' + i + ')">結清</button>' : '') +
-          '</div>' +
-          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:#666;">' +
-            '今年索取 <input id="lmIssued_' + i + '" type="number" min="0" step="1" inputmode="numeric" value="' + Number(t.issuedThisYear || 0) + '" style="' + inp + '"> 次' +
-            '<button class="btn" style="' + sbtn + 'background:#5A7D8C;" onclick="lmAdjustIssued(' + i + ')">更新次數</button>' +
-            oweBadge +
-          '</div>' + lmChargesDetail(t.charges, i) +
-        '</div>'
-      }).join('')
-    : '<div style="color:#999;text-align:center;padding:16px;font-size:13px;">尚無取密碼記錄</div>'
   var old = document.getElementById('lmUsageModal'); if (old) old.remove()
   // z-index 9000：要低於提示訊息(9999)／確認框(10001)／訊息框(10002)，否則結清、刪除的確認框會被蓋住按不到
   var html = '<div id="lmUsageModal" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:9000;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:20px;">' +
@@ -6293,8 +6342,9 @@ function lmRenderUsage(d) {
         '<h3 style="margin:0;font-size:17px;">💰 門鎖用量／帳款</h3>' +
         '<button onclick="document.getElementById(\'lmUsageModal\').remove()" style="border:none;background:none;font-size:22px;cursor:pointer;">×</button>' +
       '</div>' +
+      '<div id="lmUsageTabs">' + lmUsageTabsHtml() + '</div>' +
       '<div style="border:1px solid #E5E0D5;border-radius:10px;padding:10px 12px;margin-bottom:10px;">' +
-        '<div style="font-weight:700;font-size:13px;margin-bottom:6px;">取密碼規則</div>' +
+        '<div style="font-weight:700;font-size:13px;margin-bottom:6px;">取密碼規則<span style="font-weight:400;font-size:11px;color:#999;margin-left:6px;">所有棟別共用</span></div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#555;">' +
           '每年免費 <input id="lmFreeQuota" type="number" min="0" step="1" inputmode="numeric" value="' + Number(d.freeQuota || 0) + '" style="' + inp + '"> 次，超過後每次 $ ' +
           '<input id="lmChargeAmount" type="number" min="0" step="1" inputmode="numeric" value="' + Number(d.chargeAmount || 0) + '" style="' + inp + 'width:80px;">' +
@@ -6303,7 +6353,7 @@ function lmRenderUsage(d) {
         '<div style="font-size:11px;color:#999;margin-top:6px;">金額填 0＝不收費。只影響之後的索取，已記的收費不會變。</div>' +
       '</div>' +
       '<div style="font-size:11px;color:#999;margin-bottom:4px;">「更新次數」只改次數（填 0＝歸零），不會新增或刪除收費記錄；收費記錄可用 ✕ 單筆刪除。</div>' +
-      rows +
+      '<div id="lmUsageBody">' + lmUsageBodyHtml() + '</div>' +
     '</div></div>'
   document.body.insertAdjacentHTML('beforeend', html)
 }
