@@ -9181,8 +9181,8 @@ async function openLeaseLedger(leaseId) {
       '<td style="padding:8px;text-align:center;"><button onclick="deleteLeaseRecord(\'' + r.id + '\', \'' + l.id + '\')" style="border:none;background:none;color:#C0524A;font-size:18px;cursor:pointer;">×</button></td></tr>'
   }).join('') || '<tr><td colspan="5" style="padding:16px;text-align:center;color:#aaa;">此合約期間尚無收支紀錄</td></tr>'
 
-  var html = '<div id="leaseLedgerModal" class="modal-bg" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:320;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:20px;">' +
-    '<div style="background:#fff;border-radius:16px;padding:24px;max-width:1120px;width:100%;margin:auto;">' +
+  var html = '<div id="leaseLedgerModal" class="modal-bg" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:320;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:12px;">' +
+    '<div style="background:#fff;border-radius:16px;padding:20px;max-width:1560px;width:100%;box-sizing:border-box;margin:auto;">' +
     '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px;">' +
       '<div>' +
         '<div style="font-size:13px;color:#999;">房東 ' + esc(l.ownerName || '') + '</div>' +
