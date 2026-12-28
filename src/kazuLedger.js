@@ -284,4 +284,27 @@ router.post('/ledger/payment', express.json(), async (req, res) => {
   }
 })
 
+// ── POST /api/kazu/ledger/receipt：對已登記的收款補發「收款確認」推播（不改任何資料）──
+router.post('/ledger/receipt', express.json(), async (req, res) => {
+  const ref = parseItemId(req.body && req.body.itemId)
+  if (!ref || ref.type === 'sched') return res.status(400).json({ error: 'invalid itemId' })
+  try {
+    const prisma = require('./db')
+    const isUtil = ref.type === 'ur'
+    const row = isUtil
+      ? await prisma.utilityReading.findUnique({ where: { id: ref.id } })
+      : await prisma.rentPayment.findUnique({ where: { id: ref.id } })
+    if (!row || (!isUtil && isHiddenRentPayment(row))) return res.status(404).json({ error: 'item_not_found' })
+    if (!((row.paidAmount || 0) > 0 && row.paidDate)) return res.status(409).json({ error: 'not_paid' })
+    const kind = isUtil ? 'utility' : (isParkingRentPayment(row) ? 'parking' : 'rent')
+    const notify = await sendReceipt(prisma, { itemId: req.body.itemId, kind }, {
+      paidAmount: row.paidAmount, paidDate: ymd(row.paidDate), payMethod: row.payMethod || '匯款',
+    })
+    res.json({ ok: notify.status === 'ok', notify })
+  } catch (e) {
+    console.error('KAZU 補發收款確認失敗:', e.message)
+    res.status(500).json({ error: 'internal error' })
+  }
+})
+
 module.exports = router
