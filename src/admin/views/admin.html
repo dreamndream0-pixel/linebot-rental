@@ -1002,7 +1002,7 @@ function refreshOwnFeatures() {
 
 // 總管理員永遠回 true；房東依 features 設定判斷
 // 預設關閉、需明確授權才開放的進階功能（opt-in）
-var OPT_IN_FEATURES = { ragic: true, smartlock: true }
+var OPT_IN_FEATURES = { smartlock: true }
 function feat(key) {
   if (DATA && DATA.role === 'super') return true
   if (OPT_IN_FEATURES[key]) return _ownFeatures[key] === true
@@ -1238,7 +1238,7 @@ var MENU_GROUPS = [
     { label: '\u7dad\u4fee\u7ba1\u7406', icon: 'wrench', tab: 'repairs' },
   ] },
   { label: '\u793e\u7fa4\u7ba1\u7406', icon: 'share', tab: 'socialPosting' },
-  { label: '\u7cfb\u7d71\u8a2d\u7f6e', icon: 'wrench', children: ['heroSettings', 'community', 'footerSettings', 'landlords', 'botSettings', { label: '\u64cd\u4f5c\u4eba\u54e1', icon: 'clipboard', run: 'operators' }, { label: '\u64cd\u4f5c\u7d00\u9304', icon: 'clipboard', run: 'audit' }, { label: '租金提醒設定', icon: 'clock', run: 'rent-reminder', feat: 'rentReminder' }, { label: 'Ragic \u540c\u6b65', icon: 'share', run: 'ragic-menu', feat: 'ragic' }] },
+  { label: '\u7cfb\u7d71\u8a2d\u7f6e', icon: 'wrench', children: ['heroSettings', 'community', 'footerSettings', 'landlords', 'botSettings', { label: '\u64cd\u4f5c\u4eba\u54e1', icon: 'clipboard', run: 'operators' }, { label: '\u64cd\u4f5c\u7d00\u9304', icon: 'clipboard', run: 'audit' }, { label: '租金提醒設定', icon: 'clock', run: 'rent-reminder', feat: 'rentReminder' }] },
 ]
 
 function renderTabBar() {
@@ -1255,7 +1255,7 @@ function renderTabBar() {
       if (typeof c === 'string') return avail[c]
       if (c.tab) return avail[c.tab]
       if (c.super && !(DATA && DATA.role === 'super')) return false  // \u50c5\u7e3d\u7ba1\u7406\u54e1\u53ef\u898b
-      if (c.feat && !feat(c.feat)) return false   // \u529f\u80fd\u6388\u6b0a\uff08\u9580\u9396/Ragic\uff09
+      if (c.feat && !feat(c.feat)) return false   // \u529f\u80fd\u6388\u6b0a\uff08\u9580\u9396\uff09
       return true
     })
     if (!children.length) return ''
@@ -3400,7 +3400,6 @@ var FEATURE_MODULES = [
   { key: 'managed',   label: '🏢 包租代管',           desc: '包租代管委託、租約管理、繳費明細追蹤' },
   { key: 'broadcast', label: '📢 LINE 群發',          desc: '包租代管：對租客批次推播圖片／文字訊息' },
   { key: 'rentReminder', label: '⏰ 自動租金提醒',     desc: '應繳日前自動提醒租客繳租（可設先確認再送）' },
-  { key: 'ragic',     label: '🔗 Ragic 同步',         desc: '從 Ragic 同步合約、電費、租金資料（進階功能，預設關閉）', def: false },
   { key: 'smartlock', label: '🔐 智慧門鎖',           desc: '包租代管內的 TTLock 門鎖：房客用 LINE 自助取當日密碼（進階功能，預設關閉）', def: false },
 ]
 
@@ -5820,7 +5819,6 @@ async function renderManagedTab() {
 var _navRunPending = false
 function navRun(key) {
   document.querySelectorAll('.nav-group.open').forEach(function(x){ x.classList.remove('open') })
-  if (key === 'ragic-menu') { openRagicSyncMenu(); return }
   if (key === 'audit') { openAuditLog(); return }
   if (key === 'operators') {
     // 總管理員需指定房東 → 引導到房東卡片；房東本人／仲介視角管理自己的
@@ -5839,33 +5837,6 @@ function navRun(key) {
   else if (key === 'report') showManagedReport()
   else if (key === 'broadcast') openBroadcastModal()
   else if (key === 'lock') openLockManager()
-  else if (key === 'sync-contract' || key === 'sync-utility' || key === 'sync-rent') runSyncFromMenu(key)
-}
-function runSyncFromMenu(key) {
-  var type = key === 'sync-contract' ? 'contract' : key === 'sync-utility' ? 'utility' : 'rent'
-  var label = type === 'contract' ? '合約' : type === 'utility' ? '電費' : '租金'
-  _ragicBtn = null
-  var fn = type === 'contract' ? syncRagic : type === 'utility' ? syncRagicUtility : syncRagicRent
-  showToast('🔄 ' + label + '同步中，請稍候…')
-  Promise.resolve(fn()).catch(function(){})
-}
-// Ragic 同步：合約／電費／租金三合一小視窗（進度直接顯示在按鈕上）
-function openRagicSyncMenu() {
-  var old = document.getElementById('ragicSyncModal'); if (old) old.remove()
-  var html = '<div id="ragicSyncModal" style="position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10001;display:flex;align-items:center;justify-content:center;padding:20px;">' +
-    '<div style="background:#fff;border-radius:16px;padding:22px;max-width:340px;width:100%;">' +
-      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">' +
-        '<h3 style="margin:0;font-size:16px;">🔄 Ragic 同步</h3>' +
-        '<button onclick="var m=document.getElementById(\'ragicSyncModal\');if(m)m.remove()" style="border:none;background:none;font-size:22px;cursor:pointer;">×</button>' +
-      '</div>' +
-      '<div style="display:flex;flex-direction:column;gap:10px;">' +
-        '<button class="btn ragic-sync-btn" style="width:100%;padding:12px;font-size:14px;background:#8B6A42;position:relative;overflow:hidden;" onclick="ragicSyncBtn(this,\'contract\')">🔄 合約同步</button>' +
-        '<button class="btn ragic-sync-btn" style="width:100%;padding:12px;font-size:14px;background:#4A7A6A;position:relative;overflow:hidden;" onclick="ragicSyncBtn(this,\'utility\')">⚡ 電費同步</button>' +
-        '<button class="btn ragic-sync-btn" style="width:100%;padding:12px;font-size:14px;background:#7A5A3A;position:relative;overflow:hidden;" onclick="ragicSyncBtn(this,\'rent\')">💰 租金同步</button>' +
-      '</div>' +
-      '<div style="font-size:11px;color:#999;margin-top:10px;">建議先「合約同步」，再跑電費、租金同步。</div>' +
-    '</div></div>'
-  document.body.insertAdjacentHTML('beforeend', html)
 }
 
 // ── 操作紀錄（審計軌跡）：檢視後台每筆寫入操作 ─────────────────────
@@ -6049,34 +6020,6 @@ async function saveRentReminderSetting() {
     var m = document.getElementById('rentRemindModal'); if (m) m.remove()
     showToast('✅ 已儲存')
   } catch (e) { showToast('❌ 連線失敗') }
-}
-
-// ── Ragic 同步：進度直接顯示在按鈕上 ─────────────────────────────
-var _ragicBtn = null
-function ragicSyncBtn(btn, type) {
-  if (btn.classList.contains('ragic-syncing')) return
-  _ragicBtn = btn
-  var fn = type === 'contract' ? syncRagic : type === 'utility' ? syncRagicUtility : syncRagicRent
-  Promise.resolve(fn()).catch(function(){})
-}
-function ragicProgressShow(label) {
-  var b = _ragicBtn; if (!b) return
-  if (b.dataset.orig === undefined) b.dataset.orig = b.textContent
-  b.classList.add('ragic-syncing')
-  b.innerHTML = '<span class="ragic-fill" style="position:absolute;left:0;top:0;bottom:0;width:0%;background:rgba(255,255,255,.32);transition:width .2s ease;"></span>' +
-                '<span class="ragic-txt" style="position:relative;">' + (label || '同步中…') + '</span>'
-}
-function ragicProgressSet(current, total) {
-  var b = _ragicBtn; if (!b) return
-  var pct = total ? Math.round(current / total * 100) : 0
-  var fill = b.querySelector('.ragic-fill'); if (fill) fill.style.width = pct + '%'
-  var txt = b.querySelector('.ragic-txt'); if (txt) txt.textContent = current + '/' + total + '　' + pct + '%'
-}
-function ragicProgressHide() {
-  var b = _ragicBtn; if (!b) return
-  b.classList.remove('ragic-syncing')
-  if (b.dataset.orig !== undefined) { b.textContent = b.dataset.orig; delete b.dataset.orig }
-  _ragicBtn = null
 }
 
 // 讀取 NDJSON 串流，逐行解析進度，回傳最後的 done 物件
@@ -6988,79 +6931,6 @@ function showCommissionList() {
     '<button class="btn" style="width:auto;white-space:nowrap;padding:10px 18px;margin-bottom:14px;" onclick="openManagedForm()">＋ 新增委託</button>' +
     '<div class="managed-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;">' + cards + '</div>' +
     '</div>'
-}
-
-// ── Ragic 同步 ─────────────────────────────────────────────────
-async function syncRagic() {
-  ragicProgressShow('連線 Ragic…')
-  var res, data
-  try {
-    res = await fetch('/admin/api/ragic/sync?key=' + encodeURIComponent(KEY), { method: 'POST' })
-    if (!res.ok) { ragicProgressHide(); var e = await res.json().catch(function(){ return {} }); showToast('❌ 合約同步失敗：' + (e.error || res.status)); return }
-    data = await readSyncStream(res, ragicProgressSet)
-  } catch (err) { ragicProgressHide(); showToast('❌ 連線失敗：' + err.message); return }
-  ragicProgressHide()
-  if (!data) { showToast('❌ 同步未完成，請重試'); return }
-  if (data.ok === false) { showToast('❌ 合約同步失敗：' + (data.error || '')); return }
-  showToast('✅ 合約同步完成！新增 ' + data.created + ' 筆 / 更新 ' + data.updated + ' 筆（共 ' + data.total + ' 筆）・LINE ID ' + (data.rawLine || 0) + ' 筆 / 已連結 ' + (data.linkedLine || 0) + ' 筆')
-  // 都沒同步進去時，跳出診斷讓房東知道卡在哪
-  if ((data.created + data.updated) === 0) {
-    var lines = []
-    if (data.total === 0) {
-      lines.push('Ragic 抓到「承租中」0 筆。')
-      lines.push('Ragic 回傳資料列數：' + (data.rawCount || 0) + ' 筆')
-      if (data.httpStatus) lines.push('⚠️ Ragic API 回應狀態碼：' + data.httpStatus + '（非 200，多為金鑰或網址錯誤）')
-      if (data.rawCount === 0 && data.rawText) {
-        lines.push('\nRagic 原始回應（前段）：\n' + data.rawText)
-      }
-      if (data.topLevel && data.rawCount === 0) lines.push('\n回應最上層結構：' + (Array.isArray(data.topLevel) ? data.topLevel.join('、') : data.topLevel))
-      if (data.statusValues && data.statusValues.length) {
-        lines.push('\n實際「承租狀態」欄位的值有：\n' + data.statusValues.join('、'))
-        lines.push('（程式在找「承租中」，若上面沒有這三個字，就是狀態值不同）')
-      } else {
-        lines.push('\n⚠️ 資料裡找不到「承租狀態」這個欄位。')
-      }
-      if (data.sampleFields && data.sampleFields.length) {
-        lines.push('\nRagic 實際欄位名稱：\n' + data.sampleFields.join('、'))
-      }
-    } else {
-      lines.push('Ragic 抓到「承租中」' + data.total + ' 筆，但 0 筆寫入。原因：')
-      if (data.skipNoId) lines.push('• ' + data.skipNoId + ' 筆缺「合約編號」')
-      if (data.skipNoBuilding) lines.push('• ' + data.skipNoBuilding + ' 筆的「社區名稱|房屋號」不在對照表')
-      if (data.skipNoProperty) lines.push('• ' + data.skipNoProperty + ' 筆對照到標題但後台沒有該委託物業')
-      if (data.unmatched && data.unmatched.length) lines.push('\n對不上的建物：\n' + data.unmatched.join('\n'))
-    }
-    if (data.availableTitles && data.availableTitles.length) lines.push('\n後台現有委託物業標題：\n' + data.availableTitles.join('、'))
-    alert(lines.join('\n'))
-  }
-}
-
-async function syncRagicUtility() {
-  ragicProgressShow('連線 Ragic（電費）…')
-  var data
-  try {
-    var res = await fetch('/admin/api/ragic/sync-utility?key=' + encodeURIComponent(KEY), { method: 'POST' })
-    if (!res.ok) { ragicProgressHide(); var e = await res.json().catch(function(){ return {} }); showToast('❌ 電費同步失敗：' + (e.error || res.status)); return }
-    data = await readSyncStream(res, ragicProgressSet)
-  } catch (err) { ragicProgressHide(); showToast('❌ 連線失敗：' + err.message); return }
-  ragicProgressHide()
-  if (!data) { showToast('❌ 同步未完成，請重試'); return }
-  if (data.ok === false) { showToast('❌ 電費同步失敗：' + (data.error || '')); return }
-  showToast('✅ 電費同步完成！新增 ' + data.readingCreated + ' 筆抄表 / 更新 ' + data.meterUpdated + ' 筆初始度數')
-}
-
-async function syncRagicRent() {
-  ragicProgressShow('連線 Ragic（租金）…')
-  var data
-  try {
-    var res = await fetch('/admin/api/ragic/sync-rent?key=' + encodeURIComponent(KEY), { method: 'POST' })
-    if (!res.ok) { ragicProgressHide(); var e = await res.json().catch(function(){ return {} }); showToast('❌ 租金同步失敗：' + (e.error || res.status)); return }
-    data = await readSyncStream(res, ragicProgressSet)
-  } catch (err) { ragicProgressHide(); showToast('❌ 連線失敗：' + err.message); return }
-  ragicProgressHide()
-  if (!data) { showToast('❌ 同步未完成，請重試'); return }
-  if (data.ok === false) { showToast('❌ 租金同步失敗：' + (data.error || '')); return }
-  showToast('✅ 租金同步完成！新增 ' + data.created + ' 筆 / 更新 ' + data.updated + ' 筆' + (data.cleaned ? ' / 清除重複 ' + data.cleaned + ' 筆' : ''))
 }
 
 // ── 收支報表 ───────────────────────────────────────────────────
@@ -7983,7 +7853,7 @@ async function openLeaseForm(leaseId, prefillRoom) {
       var daysOpts = [1,3,5,7,10,15,20,30].map(function(n){ return '<option value="' + n + '"' + ((Number(l.rentRemindDaysBefore) || 7) === n ? ' selected' : '') + '>' + n + '</option>' }).join('')
       return '<div style="background:#F0F7F1;border-radius:12px;padding:14px;margin-bottom:12px;">' +
         '<div style="font-weight:700;font-size:13px;margin-bottom:10px;color:#4A6741;">📲 LINE 繳費提醒</div>' +
-        '<label style="font-size:12px;color:#888;display:block;margin-bottom:4px;">LINE userID（Ragic 同步或手動填入）</label>' +
+        '<label style="font-size:12px;color:#888;display:block;margin-bottom:4px;">LINE userID</label>' +
         '<input id="l_lineUserId" value="' + esc(currentLineUserId) + '" placeholder="例：Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" style="width:100%;box-sizing:border-box;padding:9px;border:1px solid #E5E0D5;border-radius:8px;margin-bottom:12px;font-size:12px;">' +
         '<label style="font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:10px;"><input type="checkbox" id="l_rentRemindOn"' + (l.rentRemindOn !== false ? ' checked' : '') + '> 開啟租金提醒</label>' +
         '<label style="font-size:12px;color:#888;display:block;margin-bottom:4px;">提醒時機</label>' +
