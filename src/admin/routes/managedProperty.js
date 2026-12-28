@@ -10,6 +10,7 @@ const {
   isHiddenRentPayment, isParkingRentPayment, isPaidRentPayment, isValidRentPeriod,
   rentPeriodsOverlap, rentPeriodDuration, buildRentSchedule, buildLeaseRows, buildPendingItems,
 } = require('../../rentSchedule')
+const { writebackRentPayment } = require('../../ragicWriteback')
 
 // 收支帳補建（reconciliation）節流：短時間內重複開啟明細對帳時，跳過防禦性的補建。
 // 顯示的收支數字每次都會重新查詢，補建只是把舊資料/Ragic 匯入補齊，60 秒內略過不影響正確性。
@@ -2057,7 +2058,12 @@ router.post('/admin/api/managed/lease/:leaseId/payment', express.json(), async (
     const payment = existing
       ? await prisma.rentPayment.update({ where: { id: existing.id }, data })
       : await prisma.rentPayment.create({ data: { leaseId: lease.id, ...data } })
-    res.json(payment)
+    // 收款狀態有變（登記收款，或把已收改回未收）才回寫 Ragic；只改應繳金額／日期不動 Ragic
+    const wasPaid = !!existing && (existing.paidAmount || 0) > 0
+    const ragic = (isPaid || wasPaid)
+      ? await writebackRentPayment(lease, payment, { isParking: kind === 'PARKING' })
+      : null
+    res.json({ ...payment, ragic })
   } catch (e) {
     console.error('更新繳費狀態失敗:', e.message)
     res.status(500).json({ error: e.message })
@@ -2144,6 +2150,10 @@ router.delete('/admin/api/managed/lease/:leaseId/rent-payment/:paymentId', async
       await prisma.managementRecord.deleteMany({ where: { id: payment.recordId } })
     }
     await prisma.rentPayment.delete({ where: { id: payment.id } })
+    // 清除已收款紀錄 → Ragic 同一期也改回未收款
+    const ragic = isPaidRentPayment(payment) && !isHiddenRentPayment(payment)
+      ? await writebackRentPayment(lease, { ...payment, paidAmount: 0, paidDate: null, settled: false }, { isParking: isParkingRentPayment(payment) })
+      : null
 
     // 刪的是「未繳」期別（例如提前解約後多出來的期別）：刪掉後排程會把同一段期間重新推算出來，
     // 所以替重新冒出來的期別補上隱藏標記，讓它真的消失（可用「恢復被刪期別」還原）。
@@ -2170,7 +2180,7 @@ router.delete('/admin/api/managed/lease/:leaseId/rent-payment/:paymentId', async
         hidden += 1
       }
     }
-    res.json({ ok: true, hidden })
+    res.json({ ok: true, hidden, ragic })
   } catch (e) {
     console.error('刪除租金記錄失敗:', e.message)
     res.status(500).json({ error: e.message })

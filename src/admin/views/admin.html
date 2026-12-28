@@ -9006,6 +9006,15 @@ function renderRentBillingRows(rows, leaseId, kind) {
     '</tr>'
   }).join('')
 }
+// 水電累計溢收（已收款各期「實收 − 應繳」加總；之後少收的期別會自動抵掉）
+function utilityOverpaidBanner(rows) {
+  var net = (rows || []).reduce(function(s, r) {
+    return Number(r.paidAmount || 0) > 0 ? s + Number(r.paidAmount || 0) - Number(r.amount || 0) : s
+  }, 0)
+  if (net <= 0) return ''
+  return '<div style="background:#EFF4FF;border:1px solid #BFD3FF;color:#1E4FB8;border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:13px;font-weight:700;">⚠️ 水電累計溢收 ' + leaseMoney(net) + '，下次收水電費時請扣除</div>'
+}
+
 function renderUtilityBillingRows(rows, leaseId) {
   if (!rows || !rows.length) return '<tr><td colspan="16" style="padding:16px;text-align:center;color:#aaa;">尚無水電抄表明細</td></tr>'
   var inp = 'box-sizing:border-box;height:32px;padding:0 6px;border:1px solid #E5E0D5;border-radius:6px;font-size:12px;background:#fff;'
@@ -9013,6 +9022,7 @@ function renderUtilityBillingRows(rows, leaseId) {
   return rows.map(function(r) {
     var key = 'util_' + r.id
     var unpaid = Math.max(0, Number(r.amount || 0) - Number(r.paidAmount || 0))
+    var over = Number(r.paidAmount || 0) > 0 ? Math.max(0, Number(r.paidAmount || 0) - Number(r.amount || 0)) : 0
     var receipt = r.receiptUrl ? '<a href="' + esc(r.receiptUrl) + '" target="_blank" style="font-size:12px;color:#4A6741;">查看</a>' : '<span style="font-size:12px;color:#aaa;">無</span>'
     var isLocked = (r.paidAmount || 0) > 0 && !UNLOCKED_ROWS[key]
     var tc = 'padding:3px 6px;font-size:12px;white-space:nowrap;'
@@ -9025,7 +9035,7 @@ function renderUtilityBillingRows(rows, leaseId) {
       '<td style="' + tc + 'text-align:right;">' + Number(r.rate || 0).toLocaleString() + '</td>' +
       '<td style="' + tc + 'text-align:right;">' + leaseMoney(r.amount) + '</td>' +
       '<td style="' + tc + '">' + leaseDate(r.dueDate) + '</td>' +
-      '<td style="' + tc + 'text-align:right;color:' + (unpaid > 0 ? '#C0524A' : '#2E7D32') + ';">' + leaseMoney(unpaid) + '</td>' +
+      '<td style="' + tc + 'text-align:right;color:' + (unpaid > 0 ? '#C0524A' : over > 0 ? '#2563EB' : '#2E7D32') + ';' + (over > 0 ? 'font-weight:700;' : '') + '">' + (over > 0 ? '溢收 ' + leaseMoney(over) : leaseMoney(unpaid)) + '</td>' +
       '<td style="padding:3px 6px;font-size:12px;">' + esc(r.note || '') + '</td>'
     if (isLocked) {
       return '<tr style="background:#F9FBF9;">' + commonCells +
@@ -9195,6 +9205,7 @@ async function openLeaseLedger(leaseId) {
       '</div>' +
       '<button id="util_submit_btn" class="btn spin-btn" style="width:100%;padding:10px;font-size:14px;" onclick="btnLoad(this,function(){return addUtilityReading(\'' + l.id + '\')})">新增抄表</button>' +
     '</div>' +
+    utilityOverpaidBanner(billing.utilityReadings) +
     '<div style="overflow-x:auto;border:1px solid #EEE;border-radius:8px;margin-bottom:16px;"><table style="min-width:1180px;width:100%;border-collapse:collapse;"><thead><tr style="background:#0D5CB8;color:#fff;"><th colspan="16" style="padding:6px;text-align:center;font-size:13px;">水電明細表</th></tr><tr style="background:#F5F0EA;"><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">起算日期</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">起算度數</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">結算日期</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">結算度數</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">使用度數</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">每度</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">應繳金額</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">應繳日期</th><th style="padding:5px 6px;text-align:right;font-size:12px;white-space:nowrap;">未繳金額</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">備註</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">已繳金額</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">繳款日期</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">方式</th><th style="padding:5px 6px;text-align:left;font-size:12px;white-space:nowrap;">匯款圖</th><th style="padding:5px 6px;text-align:center;font-size:12px;white-space:nowrap;">儲存</th><th style="padding:5px 6px;text-align:center;font-size:12px;white-space:nowrap;">提醒</th></tr></thead><tbody id="utilTbody_' + l.id + '">' + renderUtilityBillingRows(billing.utilityReadings || [], l.id) + '</tbody></table></div>' +
     '<h4 style="margin:0 0 10px;font-size:15px;">收支明細</h4>' +
     '<div style="overflow-x:auto;border:1px solid #EEE;border-radius:8px;"><table style="width:100%;border-collapse:collapse;"><thead><tr style="background:#F5F0EA;"><th style="padding:8px;text-align:left;font-size:12px;">日期</th><th style="padding:8px;text-align:left;font-size:12px;">類別</th><th style="padding:8px;text-align:left;font-size:12px;">金額</th><th style="padding:8px;text-align:left;font-size:12px;">說明</th><th style="padding:8px;text-align:center;font-size:12px;">刪除</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -9343,13 +9354,20 @@ async function dedupRentPayments(leaseId) {
   openLeaseLedger(leaseId)
 }
 
+// Ragic 回寫結果附在提示後面：成功簡短帶過，沒寫成功要明講（系統收款仍已成立）
+function ragicNote(r) {
+  if (!r || r.status === 'disabled' || r.status === 'no_ragic_id') return ''
+  return r.status === 'ok' ? '（' + r.message + '）' : '　⚠️ ' + r.message + '，請手動更新 Ragic'
+}
+
 async function deleteRentPayment(leaseId, paymentId, hasPaid) {
   if (!confirm(hasPaid
     ? '確定要清除此期租金繳費記錄？（恢復為未繳狀態）'
     : '確定要刪除這一期？刪除後不會再列入待繳，之後可用「恢復被刪期別」還原。')) return
   var res = await fetch('/admin/api/managed/lease/' + leaseId + '/rent-payment/' + paymentId + '?key=' + encodeURIComponent(KEY), { method: 'DELETE' })
   if (!res.ok) { showToast('❌ 刪除失敗'); return }
-  showToast(hasPaid ? '✅ 已清除繳費記錄' : '✅ 已刪除此期')
+  var data = {}; try { data = await res.json() } catch(e) {}
+  showToast((hasPaid ? '✅ 已清除繳費記錄' : '✅ 已刪除此期') + ragicNote(data.ragic))
   openLeaseLedger(leaseId)
 }
 
@@ -9529,9 +9547,9 @@ async function saveRentPayment(leaseId, key, rentPaymentId, kind) {
   var data = {}; try { data = await res.json() } catch(e) {}
   if (!res.ok) { showToast('❌ 儲存失敗：' + (data.error || res.status)); return }
   // 未收款：僅儲存修改，不推播收款確認
-  if (!hasPaidAmt) { showToast('✅ 已儲存修改（尚未收款）'); openLeaseLedger(leaseId); return }
+  if (!hasPaidAmt) { showToast('✅ 已儲存修改（尚未收款）' + ragicNote(data.ragic)); openLeaseLedger(leaseId); return }
   var _isParking = kind === 'PARKING'
-  showToast(_isParking ? '✅ 汽車位繳費已儲存' : '✅ 租金繳費已儲存')
+  showToast((_isParking ? '✅ 汽車位繳費已儲存' : '✅ 租金繳費已儲存') + ragicNote(data.ragic))
   // 詢問是否推播「收款確認」給房客——顯示房客將收到的卡片預覽（租金／車位共用流程）
   var _lease = (_LAST_BILLING && _LAST_BILLING.lease) || {}
   var _preview = rentReceiptPreviewHtml({

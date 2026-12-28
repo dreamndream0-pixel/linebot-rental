@@ -8,6 +8,7 @@ const {
   buildPendingItems, buildLeaseRows, ymd, startOfDay,
   isParkingRentPayment, isHiddenRentPayment,
 } = require('./rentSchedule')
+const { writebackRentPayment } = require('./ragicWriteback')
 
 router.use((req, res, next) => {
   const r = checkKazuKey(req.headers.authorization, process.env)
@@ -234,7 +235,14 @@ router.post('/ledger/payment', express.json(), async (req, res) => {
       if (!hit) throw fail(404, { error: 'item_not_found' })
       return payRent(tx, lease, ref.kind, null, hit.row, pay)
     })
-    res.json({ ok: true, item })
+    // 租金／車位收款回寫 Ragic（備份）；失敗不影響已登記的收款，結果一併回傳
+    let ragic = null
+    if (item.kind !== 'utility' && String(item.itemId).startsWith('rp:')) {
+      const saved = await prisma.rentPayment.findUnique({ where: { id: item.itemId.slice(3) } })
+      const lease = saved && await prisma.lease.findUnique({ where: { id: saved.leaseId } })
+      if (lease) ragic = await writebackRentPayment(lease, saved, { isParking: item.kind === 'parking' })
+    }
+    res.json({ ok: true, item, ragic })
   } catch (e) {
     if (e.status) return res.status(e.status).json(e.body)
     console.error('KAZU 登記收款失敗:', e.message)
