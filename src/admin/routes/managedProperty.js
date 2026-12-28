@@ -9,7 +9,7 @@ const { findLineTenant } = require('../../tenantStore')
 const {
   HIDDEN_RENT_PAYMENT_NOTE, addMonths, cycleMonths, ymd, startOfDay, dateTime, effectiveRent,
   isHiddenRentPayment, isParkingRentPayment, isPaidRentPayment, isValidRentPeriod,
-  rentPeriodsOverlap, rentPeriodDuration, buildRentSchedule, buildPendingItems,
+  rentPeriodsOverlap, rentPeriodDuration, buildRentSchedule, buildLeaseRows, buildPendingItems,
 } = require('../../rentSchedule')
 
 // 收支帳補建（reconciliation）節流：短時間內重複開啟明細對帳時，跳過防禦性的補建。
@@ -2157,7 +2157,33 @@ router.delete('/admin/api/managed/lease/:leaseId/rent-payment/:paymentId', async
       await prisma.managementRecord.deleteMany({ where: { id: payment.recordId } })
     }
     await prisma.rentPayment.delete({ where: { id: payment.id } })
-    res.json({ ok: true })
+
+    // 刪的是「未繳」期別（例如提前解約後多出來的期別）：刪掉後排程會把同一段期間重新推算出來，
+    // 所以替重新冒出來的期別補上隱藏標記，讓它真的消失（可用「恢復被刪期別」還原）。
+    // 已繳的期別維持原行為：清除繳費記錄、恢復為未繳。
+    let hidden = 0
+    if (!isPaidRentPayment(payment) && !isHiddenRentPayment(payment) && isValidRentPeriod(payment)) {
+      const isParking = isParkingRentPayment(payment)
+      const remaining = await prisma.rentPayment.findMany({ where: { leaseId: lease.id } })
+      const regenerated = buildLeaseRows(lease, remaining)
+        .filter(({ kind, row }) => (kind === 'parking') === isParking && !row.id && rentPeriodsOverlap(row, payment))
+      for (const { row } of regenerated) {
+        await prisma.rentPayment.create({
+          data: {
+            leaseId: lease.id,
+            periodStart: row.periodStart,
+            periodEnd: row.periodEnd,
+            dueDate: row.dueDate,
+            amount: 0,
+            paidAmount: 0,
+            settled: true,
+            note: HIDDEN_RENT_PAYMENT_NOTE + (isParking ? ' 車位' : ''),
+          },
+        })
+        hidden += 1
+      }
+    }
+    res.json({ ok: true, hidden })
   } catch (e) {
     console.error('刪除租金記錄失敗:', e.message)
     res.status(500).json({ error: e.message })

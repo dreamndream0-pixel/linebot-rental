@@ -9096,7 +9096,7 @@ function renderRentBillingRows(rows, leaseId, kind) {
         '</td>' +
         '<td style="padding:4px 6px;text-align:center;">' + '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#06C755;" onclick="btnLoad(this,function(){return sendLeasePaymentReminder(\'' + leaseId + '\',\'' + kind + '\',' + Number(r.amount || 0) + ',\'' + leaseDateInput(r.dueDate) + '\',\'\',\'' + leaseDateInput(r.periodStart) + '\',\'' + leaseDateInput(r.periodEnd) + '\')})">LINE提醒</button>' + '</td>' +
         '<td style="padding:4px 6px;text-align:center;">' +
-          (r.id ? '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return deleteRentPayment(\'' + leaseId + '\',\'' + r.id + '\')})">刪除</button>' : '<span style="font-size:12px;color:#bbb;">—</span>') +
+          (r.id ? '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return deleteRentPayment(\'' + leaseId + '\',\'' + r.id + '\',' + (Number(r.paidAmount || 0) > 0) + ')})">刪除</button>' : '<span style="font-size:12px;color:#bbb;">—</span>') +
         '</td>' +
       '</tr>'
     }
@@ -9131,7 +9131,7 @@ function renderRentBillingRows(rows, leaseId, kind) {
       '</td>' +
       '<td style="padding:6px;text-align:center;">' + '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#06C755;" onclick="btnLoad(this,function(){return sendLeasePaymentReminder(\'' + leaseId + '\',\'' + kind + '\',' + Number(r.amount || 0) + ',\'' + leaseDateInput(r.dueDate) + '\',\'\',\'' + leaseDateInput(r.periodStart) + '\',\'' + leaseDateInput(r.periodEnd) + '\')})">LINE提醒</button>' + '</td>' +
       '<td style="padding:6px;text-align:center;">' +
-        (r.id ? '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return deleteRentPayment(\'' + leaseId + '\',\'' + r.id + '\')})">刪除</button>' : '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return hideGeneratedRentPeriod(\'' + leaseId + '\',\'' + key + '\',\'' + kind + '\')})">刪除</button>') +
+        (r.id ? '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return deleteRentPayment(\'' + leaseId + '\',\'' + r.id + '\',' + (Number(r.paidAmount || 0) > 0) + ')})">刪除</button>' : '<button class="btn spin-btn" style="width:auto;padding:6px 10px;font-size:12px;background:#C0524A;white-space:nowrap;" onclick="btnLoad(this,function(){return hideGeneratedRentPeriod(\'' + leaseId + '\',\'' + key + '\',\'' + kind + '\')})">刪除</button>') +
       '</td>' +
     '</tr>'
   }).join('')
@@ -9473,11 +9473,13 @@ async function dedupRentPayments(leaseId) {
   openLeaseLedger(leaseId)
 }
 
-async function deleteRentPayment(leaseId, paymentId) {
-  if (!confirm('確定要清除此期租金繳費記錄？（恢復為未繳狀態）')) return
+async function deleteRentPayment(leaseId, paymentId, hasPaid) {
+  if (!confirm(hasPaid
+    ? '確定要清除此期租金繳費記錄？（恢復為未繳狀態）'
+    : '確定要刪除這一期？刪除後不會再列入待繳，之後可用「恢復被刪期別」還原。')) return
   var res = await fetch('/admin/api/managed/lease/' + leaseId + '/rent-payment/' + paymentId + '?key=' + encodeURIComponent(KEY), { method: 'DELETE' })
   if (!res.ok) { showToast('❌ 刪除失敗'); return }
-  showToast('✅ 已清除繳費記錄')
+  showToast(hasPaid ? '✅ 已清除繳費記錄' : '✅ 已刪除此期')
   openLeaseLedger(leaseId)
 }
 
