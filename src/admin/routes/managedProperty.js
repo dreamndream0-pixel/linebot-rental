@@ -1853,6 +1853,8 @@ router.post('/admin/api/managed/lease/:leaseId/settle', express.json(), async (r
         })
       }
     } catch (e) { console.error('結算抄表記錄失敗:', e.message) }
+    // 結算時從押金扣抵的水電費也是收入：立即補建收入記錄，不必等到下次開啟帳本才入帳
+    try { await ensureLeaseLedgerRecords(lease2) } catch (e) { console.error('結算收入記錄補建失敗:', e.message) }
     // 合約結束→門鎖自動解除綁定（清除該房間 userId）
     try { await require('../../smartlock').syncLockRoomsFromLeases(lease.managedProperty.landlordId) } catch (e) { console.error('門鎖同步失敗:', e.message) }
     res.json({ ...lease2, refund, deductTotal })
