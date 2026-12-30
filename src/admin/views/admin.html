@@ -7101,7 +7101,7 @@ function exportReportCSV() {
   var csv = '﻿' + rows.map(function(r){ return r.map(function(c){ var s = String(c==null?'':c); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s }).join(',') }).join('\n')
   var blob = new Blob([csv], { type:'text/csv;charset=utf-8;' })
   var url = URL.createObjectURL(blob)
-  var a = document.createElement('a'); a.href = url; a.download = '收支報表_' + REPORT_FILTER.range + '_' + new Date().toISOString().slice(0,10) + '.csv'
+  var a = document.createElement('a'); a.href = url; a.download = '收支報表_' + REPORT_APPLIED.range + '_' + new Date().toISOString().slice(0,10) + '.csv'
   document.body.appendChild(a); a.click(); document.body.removeChild(a); setTimeout(function(){ URL.revokeObjectURL(url) }, 1000)
 }
 // 匯出 PDF：開新視窗排成可列印的報表（含逐筆收支明細），由瀏覽器「列印 → 另存為 PDF」產出
@@ -7109,9 +7109,9 @@ function exportReportPDF() {
   var d = REPORT_DATA; if (!d) { showToast('請先載入報表'); return }
   var s = d.summary, n = function(v){ return Number(v||0).toLocaleString() }
   var recs = d.records || []
-  var period = rangeLabel(REPORT_FILTER.range) + ((d.from || d.to) ? '（' + (d.from?leaseDate(d.from):'') + ' ~ ' + (d.to?leaseDate(d.to):'') + '）' : '')
+  var period = rangeLabel(REPORT_APPLIED.range) + ((d.from || d.to) ? '（' + (d.from?leaseDate(d.from):'') + ' ~ ' + (d.to?leaseDate(d.to):'') + '）' : '')
   var isAccrual = d.basis === 'accrual'
-  var scope = (REPORT_FILTER.ownerName || '全部屋主') + '・' + (((d.byProperty||[]).length === 1 && REPORT_FILTER.propertyId) ? d.byProperty[0].title : '全部物業')
+  var scope = (REPORT_APPLIED.ownerName || '全部屋主') + '・' + (((d.byProperty||[]).length === 1 && REPORT_APPLIED.propertyId) ? d.byProperty[0].title : '全部物業')
   var kpi = [['委託物業', s.count + ' 件'], [isAccrual ? '期間收入（依租期）' : '期間實收', n(s.actualIncome)]].concat(isAccrual ? [['依收款日的實收', n(s.cashIncome)], ['已收、租期在期後', n(s.deferredIncome)]] : []).concat([['　租金收入', n(s.incomeRent)], ['　水電收入', n(s.incomeUtility)], ['　車位／其他收入', n(s.incomeOther)], ['未收合計', n(s.unpaidTotal) + '（租金 ' + n(s.unpaidRent) + '＋水電 ' + n(s.unpaidUtil) + '）'],
     ['營業支出', n(s.operatingExpense != null ? s.operatingExpense : s.expense)], ['　其中水電支出', n(s.utilityExpense)], ['承租成本', n(s.ownerCost)], ['平台利潤', n(s.profit)],
     ['待撥屋主', n(s.pendingPayout)], ['淨現金流', n(s.netCashflow)], ['保管中（押金/預收）', n(s.custodyHeld)], ['本期結算退還', n(s.custodyRefund)]])
@@ -7155,7 +7155,7 @@ function exportReportPDF() {
     '.sum td{font-weight:700;background:#F7F5F0;}.kpi{width:auto;min-width:320px;}.kpi th{background:#F1EDE5;font-weight:400;}.kpi td{text-align:right;font-weight:700;}.narrow{width:auto;min-width:240px;}' +
     '.bar{background:#FFF8E1;border:1px solid #E5C76B;border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:13px;}.bar button{font-size:14px;padding:6px 14px;margin-right:10px;border:none;border-radius:8px;background:#4A6741;color:#fff;font-weight:700;}' +
     '.foot{margin-top:16px;color:#888;font-size:11px;}@media print{.bar{display:none;}body{margin:0;}}@page{size:A4;margin:12mm;}'
-  var html = '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=760"><title>收支報表_' + REPORT_FILTER.range + '_' + new Date().toISOString().slice(0,10) + '</title><style>' + css + '</style></head><body>' +
+  var html = '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=760"><title>收支報表_' + REPORT_APPLIED.range + '_' + new Date().toISOString().slice(0,10) + '</title><style>' + css + '</style></head><body>' +
     '<div class="bar"><button onclick="window.print()">列印／另存 PDF</button>在列印畫面的「印表機／目的地」選「另存為 PDF」；手機請在列印預覽按分享後儲存。</div>' +
     '<h1>收支報表</h1><div class="meta">期間：' + esc(period) + '　範圍：' + esc(scope) + '　收入認列：' + (isAccrual ? '依租期' : '依收款日') + '　製表日：' + leaseDate(new Date()) + '</div>' +
     '<h2>總覽</h2>' + kpiHtml +
@@ -7170,16 +7170,46 @@ function exportReportPDF() {
   setTimeout(function(){ try { w.focus(); w.print() } catch (e) {} }, 400)
 }
 var REPORT_RANGES = [['thisMonth','本月'],['lastMonth','上月'],['thisQuarter','本季'],['thisYear','本年'],['all','全部']]
-function setReportRange(r) { REPORT_FILTER.range = r; showManagedReport() }
+// 篩選條件改動只更新畫面上的選項，按「搜尋」才重新查詢
+var REPORT_APPLIED = { range: 'all', ownerName: '', propertyId: '', basis: 'cash' }  // 目前報表實際套用的條件
+function reportFilterDirty() {
+  var a = REPORT_APPLIED, f = REPORT_FILTER
+  return a.range !== f.range || (a.ownerName||'') !== (f.ownerName||'') || (a.propertyId||'') !== (f.propertyId||'') || (a.basis||'cash') !== (f.basis||'cash')
+}
+function refreshReportFilterBar() { var el = document.getElementById('reportFilterBar'); if (el) el.innerHTML = reportFilterBarHtml() }
+function setReportRange(r) { REPORT_FILTER.range = r; refreshReportFilterBar() }
 // 認列方式：cash＝依收款日；accrual＝租金／車位依租期按天數分攤
-function setReportBasis(b) { REPORT_FILTER.basis = b; showManagedReport() }
+function setReportBasis(b) { REPORT_FILTER.basis = b; refreshReportFilterBar() }
 var REPORT_BASES = [['cash','依收款日'],['accrual','依租期']]
-function setReportOwner(v) { REPORT_FILTER.ownerName = v; REPORT_FILTER.propertyId = ''; showManagedReport() }
-function setReportProperty(v) { REPORT_FILTER.propertyId = v; showManagedReport() }
+function setReportOwner(v) { REPORT_FILTER.ownerName = v; REPORT_FILTER.propertyId = ''; refreshReportFilterBar() }
+function setReportProperty(v) { REPORT_FILTER.propertyId = v; refreshReportFilterBar() }
+function reportFilterBarHtml() {
+  var f = (REPORT_DATA && REPORT_DATA.filters) || { owners: [], properties: [] }
+  var btn = function(fn, o, on, c) {
+    return '<button onclick="' + fn + '(\'' + o[0] + '\')" style="flex:none;padding:6px 12px;border:1px solid ' + (on?c:'#E5E0D5') + ';background:' + (on?c:'#fff') + ';color:' + (on?'#fff':'#666') + ';border-radius:8px;font-size:12px;font-weight:' + (on?'700':'400') + ';cursor:pointer;white-space:nowrap;">' + o[1] + '</button>'
+  }
+  var rangeBtns = REPORT_RANGES.map(function(o){ return btn('setReportRange', o, REPORT_FILTER.range === o[0], '#4A6741') }).join('')
+  var basisBtns = REPORT_BASES.map(function(o){ return btn('setReportBasis', o, (REPORT_FILTER.basis || 'cash') === o[0], '#3C5A7B') }).join('')
+  var ownerOpts = '<option value="">全部屋主</option>' + (f.owners||[]).map(function(o){ return '<option value="' + esc(o) + '"' + (REPORT_FILTER.ownerName===o?' selected':'') + '>' + esc(o) + '</option>' }).join('')
+  var propList = (f.properties||[]).filter(function(p){ return !REPORT_FILTER.ownerName || p.ownerName===REPORT_FILTER.ownerName })
+  var propOpts = '<option value="">全部物業</option>' + propList.map(function(p){ return '<option value="' + p.id + '"' + (REPORT_FILTER.propertyId===p.id?' selected':'') + '>' + esc(p.title) + '</option>' }).join('')
+  var selStyle = 'padding:7px 10px;border:1px solid #E5E0D5;border-radius:8px;font-size:12px;background:#fff;flex:1;min-width:120px;'
+  var dirty = reportFilterDirty()
+  return '<div style="display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px;margin-bottom:8px;">' + rangeBtns + '</div>' +
+    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;color:#888;">收入認列</span>' + basisBtns +
+      (REPORT_FILTER.basis === 'accrual' ? '<span style="font-size:11px;color:#3C5A7B;">租金／車位按租期天數分攤到各期間；水電與其他仍依收款日</span>' : '') + '</div>' +
+    '<div style="display:flex;gap:8px;margin-bottom:' + (dirty ? '6' : '14') + 'px;flex-wrap:wrap;align-items:center;">' +
+      '<select onchange="setReportOwner(this.value)" style="' + selStyle + '">' + ownerOpts + '</select>' +
+      '<select onchange="setReportProperty(this.value)" style="' + selStyle + '">' + propOpts + '</select>' +
+      '<button onclick="showManagedReport()" style="flex:none;padding:7px 18px;border:none;border-radius:8px;background:' + (dirty ? '#C0524A' : '#4A6741') + ';color:#fff;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;">🔍 搜尋</button>' +
+    '</div>' +
+    (dirty ? '<div style="font-size:11px;color:#C0524A;margin-bottom:12px;">條件已變更，按「搜尋」更新報表（下方仍是先前條件的結果）</div>' : '')
+}
 async function showManagedReport() {
   try { sessionStorage.setItem('managedView', 'report') } catch (e) {}
   var box = document.getElementById('managedReportBox')
   box.innerHTML = '<div class="empty">載入報表中...</div>'
+  var applied = { range: REPORT_FILTER.range, ownerName: REPORT_FILTER.ownerName, propertyId: REPORT_FILTER.propertyId, basis: REPORT_FILTER.basis || 'cash' }
   var qs = 'key=' + encodeURIComponent(KEY) + '&range=' + encodeURIComponent(REPORT_FILTER.range) +
     (REPORT_FILTER.ownerName ? '&ownerName=' + encodeURIComponent(REPORT_FILTER.ownerName) : '') +
     (REPORT_FILTER.propertyId ? '&propertyId=' + encodeURIComponent(REPORT_FILTER.propertyId) : '') +
@@ -7188,24 +7218,11 @@ async function showManagedReport() {
   if (!res.ok) { box.innerHTML = ''; showToast('❌ 報表載入失敗'); return }
   var data = await res.json()
   REPORT_DATA = data
+  REPORT_APPLIED = applied
   var s = data.summary
   var f = data.filters || { owners: [], properties: [] }
 
-  // 期間切換按鈕
-  var rangeBtns = REPORT_RANGES.map(function(o) {
-    var on = REPORT_FILTER.range === o[0]
-    return '<button onclick="setReportRange(\'' + o[0] + '\')" style="flex:none;padding:6px 12px;border:1px solid ' + (on?'#4A6741':'#E5E0D5') + ';background:' + (on?'#4A6741':'#fff') + ';color:' + (on?'#fff':'#666') + ';border-radius:8px;font-size:12px;font-weight:' + (on?'700':'400') + ';cursor:pointer;white-space:nowrap;">' + o[1] + '</button>'
-  }).join('')
   var isAccrual = data.basis === 'accrual'
-  var basisBtns = REPORT_BASES.map(function(o) {
-    var on = (REPORT_FILTER.basis || 'cash') === o[0]
-    return '<button onclick="setReportBasis(\'' + o[0] + '\')" style="flex:none;padding:6px 12px;border:1px solid ' + (on?'#3C5A7B':'#E5E0D5') + ';background:' + (on?'#3C5A7B':'#fff') + ';color:' + (on?'#fff':'#666') + ';border-radius:8px;font-size:12px;font-weight:' + (on?'700':'400') + ';cursor:pointer;white-space:nowrap;">' + o[1] + '</button>'
-  }).join('')
-  // 屋主 / 物業 下拉
-  var ownerOpts = '<option value="">全部屋主</option>' + (f.owners||[]).map(function(o){ return '<option value="' + esc(o) + '"' + (REPORT_FILTER.ownerName===o?' selected':'') + '>' + esc(o) + '</option>' }).join('')
-  var propList = (f.properties||[]).filter(function(p){ return !REPORT_FILTER.ownerName || p.ownerName===REPORT_FILTER.ownerName })
-  var propOpts = '<option value="">全部物業</option>' + propList.map(function(p){ return '<option value="' + p.id + '"' + (REPORT_FILTER.propertyId===p.id?' selected':'') + '>' + esc(p.title) + '</option>' }).join('')
-  var selStyle = 'padding:7px 10px;border:1px solid #E5E0D5;border-radius:8px;font-size:12px;background:#fff;flex:1;min-width:120px;'
 
   var rows = data.byProperty.map(function(p) {
     var typeLabel = mtLabel(p.manageType)
@@ -7236,13 +7253,7 @@ async function showManagedReport() {
       '</div>' +
     '</div>' +
     // 篩選列
-    '<div style="display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px;margin-bottom:8px;">' + rangeBtns + '</div>' +
-    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;color:#888;">收入認列</span>' + basisBtns +
-      (isAccrual ? '<span style="font-size:11px;color:#3C5A7B;">租金／車位按租期天數分攤到各期間；水電與其他仍依收款日</span>' : '') + '</div>' +
-    '<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">' +
-      '<select onchange="setReportOwner(this.value)" style="' + selStyle + '">' + ownerOpts + '</select>' +
-      '<select onchange="setReportProperty(this.value)" style="' + selStyle + '">' + propOpts + '</select>' +
-    '</div>' +
+    '<div id="reportFilterBar">' + reportFilterBarHtml() + '</div>' +
     // KPI 卡
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px;">' +
       reportStat('委託物業', s.count + ' 件', '#7A9E7E') +
@@ -7275,7 +7286,7 @@ async function showManagedReport() {
     '</div>' +
     '<div style="font-size:11px;color:#aaa;margin-top:10px;">＊實收＝期間內已入帳收入；未收＝截至期末的應收未收（租金＋水電）；支出為營業支出（不含押金/預收退還）；平台利潤：代管＝管理費，包租＝實收−承租成本−營業支出（需在委託物業設定承租成本）。押金/預收為保管款（負債），見上方獨立區塊。</div>' +
     // 收入結構
-    '<div style="margin-top:18px;"><div style="font-size:14px;font-weight:700;color:#4A6741;margin-bottom:10px;">📈 收入結構（' + rangeLabel(REPORT_FILTER.range) + '）</div>' + renderIncomeCategory(data.incomeByCategory) + '</div>' +
+    '<div style="margin-top:18px;"><div style="font-size:14px;font-weight:700;color:#4A6741;margin-bottom:10px;">📈 收入結構（' + rangeLabel(REPORT_APPLIED.range) + '）</div>' + renderIncomeCategory(data.incomeByCategory) + '</div>' +
     // 近12月趨勢
     '<div style="margin-top:18px;"><div style="font-size:14px;font-weight:700;color:#4A6741;margin-bottom:6px;">📊 近 12 個月趨勢</div>' + renderTrendChart(data.trend) + '</div>' +
     // 未收催收清單
