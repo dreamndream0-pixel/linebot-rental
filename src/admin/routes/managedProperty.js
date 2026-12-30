@@ -898,6 +898,19 @@ router.get('/admin/api/managed-report', async (req, res) => {
     const incomeByCategory = Object.keys(catMap).map(k => ({ category: k, label: CAT_LABEL[k] || k, amount: catMap[k] }))
       .sort((a, b) => b.amount - a.amount)
 
+    // ── 逐筆收支明細（期間內；供報表匯出 PDF / CSV）──
+    const records = []
+    props.forEach(p => p.incomes.forEach(r => {
+      const l = (r.leaseId && leaseById[r.leaseId]) || {}
+      records.push({
+        date: r.recordDate, property: p.title, roomLabel: l.roomLabel || '', tenant: l.tenantName || '',
+        type: r.type, category: r.category || 'OTHER', label: CAT_LABEL[r.category] || r.category || '其他',
+        amount: r.amount,
+        description: String(r.description || '').replace(/^\[[^\]]*\]\s*/, ''),
+      })
+    }))
+    records.sort((a, b) => new Date(a.date) - new Date(b.date) || String(a.property).localeCompare(String(b.property), 'zh-Hant'))
+
     // ── 近 12 個月趨勢（實收 / 支出，依 recordDate 月份）──
     const trendStart = new Date(y, mo - 11, 1)
     const trendRecords = propIds.length ? await prisma.managementRecord.findMany({
@@ -919,6 +932,7 @@ router.get('/admin/api/managed-report', async (req, res) => {
     res.json({
       range, from: start, to: end,
       incomeByCategory,
+      records,
       unpaidList: unpaidList.slice(0, 200),
       custodyList,
       trend,
