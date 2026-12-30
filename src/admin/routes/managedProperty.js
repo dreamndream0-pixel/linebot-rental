@@ -10,7 +10,7 @@ const {
   isHiddenRentPayment, isParkingRentPayment, isPaidRentPayment, isValidRentPeriod,
   rentPeriodsOverlap, rentPeriodDuration, buildRentSchedule, buildLeaseRows, buildPendingItems,
 } = require('../../rentSchedule')
-const { writebackRentPayment } = require('../../ragicWriteback')
+const { writebackRentPayment, writebackUtilityReading } = require('../../ragicWriteback')
 
 // 收支帳補建（reconciliation）節流：短時間內重複開啟明細對帳時，跳過防禦性的補建。
 // 顯示的收支數字每次都會重新查詢，補建只是把舊資料/Ragic 匯入補齊，60 秒內略過不影響正確性。
@@ -1997,7 +1997,8 @@ router.post('/admin/api/managed/lease/:leaseId/payment', express.json(), async (
           },
         })
       })
-      return res.json(updated)
+      const ragic = await writebackUtilityReading(lease, updated)
+      return res.json({ ...updated, ragic })
     }
 
     const periodStart = b.periodStart ? startOfDay(b.periodStart) : null

@@ -8,7 +8,7 @@ const {
   buildPendingItems, buildLeaseRows, ymd, startOfDay,
   isParkingRentPayment, isHiddenRentPayment,
 } = require('./rentSchedule')
-const { writebackRentPayment } = require('./ragicWriteback')
+const { writebackRentPayment, writebackUtilityReading } = require('./ragicWriteback')
 
 router.use((req, res, next) => {
   const r = checkKazuKey(req.headers.authorization, process.env)
@@ -272,6 +272,11 @@ router.post('/ledger/payment', express.json(), async (req, res) => {
       const saved = await prisma.rentPayment.findUnique({ where: { id: item.itemId.slice(3) } })
       const lease = saved && await prisma.lease.findUnique({ where: { id: saved.leaseId } })
       if (lease) ragic = await writebackRentPayment(lease, saved, { isParking: item.kind === 'parking' })
+    }
+    if (item.kind === 'utility' && String(item.itemId).startsWith('ur:')) {
+      const saved = await prisma.utilityReading.findUnique({ where: { id: item.itemId.slice(3) } })
+      const lease = saved && await prisma.lease.findUnique({ where: { id: saved.leaseId } })
+      if (lease) ragic = await writebackUtilityReading(lease, saved)
     }
     // 推播「收款確認」給房客（notify:false 可關閉）；推播失敗不影響已登記的收款，結果一併回傳
     let notify = { status: 'skipped' }

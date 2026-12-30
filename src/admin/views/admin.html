@@ -9649,7 +9649,7 @@ async function saveUtilityPayment(leaseId, readingId, key) {
   })
   var data = {}; try { data = await res.json() } catch(e) {}
   if (!res.ok) { showToast('❌ 儲存失敗：' + (data.error || res.status)); return }
-  showToast('✅ 水電繳費已儲存')
+  showToast('✅ 水電繳費已儲存' + ragicNote(data.ragic))
   // 詢問是否推播「收款確認」給房客——顯示房客將收到的卡片預覽（與租金一致）
   var _uLease = (_LAST_BILLING && _LAST_BILLING.lease) || {}
   var _uReading = ((_LAST_BILLING && _LAST_BILLING.utilityReadings) || []).filter(function(x){ return x.id === readingId })[0] || null
