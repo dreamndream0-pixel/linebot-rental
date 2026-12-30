@@ -745,6 +745,7 @@ router.get('/admin/api/managed-report', async (req, res) => {
     else if (range === 'lastMonth') { start = new Date(y, mo - 1, 1); end = new Date(y, mo, 0, 23, 59, 59, 999) }
     else if (range === 'thisQuarter') { const q = Math.floor(mo / 3); start = new Date(y, q * 3, 1); end = new Date(y, q * 3 + 3, 0, 23, 59, 59, 999) }
     else if (range === 'thisYear') { start = new Date(y, 0, 1); end = new Date(y, 11, 31, 23, 59, 59, 999) }
+    else if (range === 'lastYear') { start = new Date(y - 1, 0, 1); end = new Date(y - 1, 11, 31, 23, 59, 59, 999) }
     else if (range === 'custom') {
       if (req.query.from) start = startOfDay(req.query.from)
       if (req.query.to) { end = startOfDay(req.query.to); end.setHours(23, 59, 59, 999) }

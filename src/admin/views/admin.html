@@ -6984,7 +6984,7 @@ function showCommissionList() {
 }
 
 // ── 收支報表 ───────────────────────────────────────────────────
-var REPORT_FILTER = { range: 'all', ownerName: '', propertyId: '', basis: 'cash' }
+var REPORT_FILTER = { range: 'all', ownerName: '', propertyId: '', basis: 'cash', from: '', to: '' }
 var REPORT_DATA = null
 function renderIncomeCategory(list) {
   if (!list || !list.length) return '<div style="font-size:12px;color:#aaa;padding:6px 0;">此期間尚無收入紀錄</div>'
@@ -7175,13 +7175,16 @@ function exportReportPDF() {
   w.document.open(); w.document.write(html); w.document.close()
   setTimeout(function(){ try { w.focus(); w.print() } catch (e) {} }, 400)
 }
-var REPORT_RANGES = [['thisMonth','本月'],['lastMonth','上月'],['thisQuarter','本季'],['thisYear','本年'],['all','全部']]
+var REPORT_RANGES = [['thisMonth','本月'],['lastMonth','上月'],['thisQuarter','本季'],['thisYear','本年'],['lastYear','去年'],['all','全部'],['custom','自訂日期']]
 // 篩選條件改動只更新畫面上的選項，按「搜尋」才重新查詢
-var REPORT_APPLIED = { range: 'all', ownerName: '', propertyId: '', basis: 'cash' }  // 目前報表實際套用的條件
+var REPORT_APPLIED = { range: 'all', ownerName: '', propertyId: '', basis: 'cash', from: '', to: '' }  // 目前報表實際套用的條件
 function reportFilterDirty() {
   var a = REPORT_APPLIED, f = REPORT_FILTER
-  return a.range !== f.range || (a.ownerName||'') !== (f.ownerName||'') || (a.propertyId||'') !== (f.propertyId||'') || (a.basis||'cash') !== (f.basis||'cash')
+  return a.range !== f.range || (a.ownerName||'') !== (f.ownerName||'') || (a.propertyId||'') !== (f.propertyId||'') || (a.basis||'cash') !== (f.basis||'cash') ||
+    (f.range === 'custom' && ((a.from||'') !== (f.from||'') || (a.to||'') !== (f.to||'')))
 }
+// 自訂日期：記下日期並更新「搜尋」按鈕狀態（按搜尋才查詢）
+function setReportDate(which, v) { REPORT_FILTER[which] = v; refreshReportFilterBar() }
 function refreshReportFilterBar() { var el = document.getElementById('reportFilterBar'); if (el) el.innerHTML = reportFilterBarHtml() }
 function setReportRange(r) { REPORT_FILTER.range = r; refreshReportFilterBar() }
 // 認列方式：cash＝依收款日；accrual＝租金／車位依租期按天數分攤
@@ -7202,6 +7205,13 @@ function reportFilterBarHtml() {
   var selStyle = 'padding:7px 10px;border:1px solid #E5E0D5;border-radius:8px;font-size:12px;background:#fff;flex:1;min-width:120px;'
   var dirty = reportFilterDirty()
   return '<div style="display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px;margin-bottom:8px;">' + rangeBtns + '</div>' +
+    (REPORT_FILTER.range === 'custom'
+      ? '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;color:#888;">日期</span>' +
+          '<input type="date" value="' + esc(REPORT_FILTER.from||'') + '" onchange="setReportDate(\'from\', this.value)" style="padding:6px 8px;border:1px solid #E5E0D5;border-radius:8px;font-size:13px;background:#fff;">' +
+          '<span style="font-size:12px;color:#888;">至</span>' +
+          '<input type="date" value="' + esc(REPORT_FILTER.to||'') + '" onchange="setReportDate(\'to\', this.value)" style="padding:6px 8px;border:1px solid #E5E0D5;border-radius:8px;font-size:13px;background:#fff;">' +
+        '</div>'
+      : '') +
     '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;color:#888;">收入認列</span>' + basisBtns +
       (REPORT_FILTER.basis === 'accrual' ? '<span style="font-size:11px;color:#3C5A7B;">租金／車位按租期天數分攤到各期間；水電與其他仍依收款日</span>' : '') + '</div>' +
     '<div style="display:flex;gap:8px;margin-bottom:' + (dirty ? '6' : '14') + 'px;flex-wrap:wrap;align-items:center;">' +
@@ -7214,12 +7224,18 @@ function reportFilterBarHtml() {
 async function showManagedReport() {
   try { sessionStorage.setItem('managedView', 'report') } catch (e) {}
   var box = document.getElementById('managedReportBox')
+  if (REPORT_FILTER.range === 'custom') {
+    if (!REPORT_FILTER.from && !REPORT_FILTER.to) { showToast('❌ 請選擇起始或結束日期'); return }
+    if (REPORT_FILTER.from && REPORT_FILTER.to && REPORT_FILTER.from > REPORT_FILTER.to) { showToast('❌ 起始日期不能晚於結束日期'); return }
+  }
   box.innerHTML = '<div class="empty">載入報表中...</div>'
-  var applied = { range: REPORT_FILTER.range, ownerName: REPORT_FILTER.ownerName, propertyId: REPORT_FILTER.propertyId, basis: REPORT_FILTER.basis || 'cash' }
+  var applied = { range: REPORT_FILTER.range, ownerName: REPORT_FILTER.ownerName, propertyId: REPORT_FILTER.propertyId, basis: REPORT_FILTER.basis || 'cash', from: REPORT_FILTER.from || '', to: REPORT_FILTER.to || '' }
   var qs = 'key=' + encodeURIComponent(KEY) + '&range=' + encodeURIComponent(REPORT_FILTER.range) +
     (REPORT_FILTER.ownerName ? '&ownerName=' + encodeURIComponent(REPORT_FILTER.ownerName) : '') +
     (REPORT_FILTER.propertyId ? '&propertyId=' + encodeURIComponent(REPORT_FILTER.propertyId) : '') +
-    (REPORT_FILTER.basis === 'accrual' ? '&basis=accrual' : '')
+    (REPORT_FILTER.basis === 'accrual' ? '&basis=accrual' : '') +
+    (REPORT_FILTER.range === 'custom' && REPORT_FILTER.from ? '&from=' + encodeURIComponent(REPORT_FILTER.from) : '') +
+    (REPORT_FILTER.range === 'custom' && REPORT_FILTER.to ? '&to=' + encodeURIComponent(REPORT_FILTER.to) : '')
   var res = await fetch('/admin/api/managed-report?' + qs)
   if (!res.ok) { box.innerHTML = ''; showToast('❌ 報表載入失敗'); return }
   var data = await res.json()
@@ -7300,7 +7316,7 @@ async function showManagedReport() {
     '</div>'
 }
 function rangeLabel(r) {
-  return { thisMonth:'本月', lastMonth:'上月', thisQuarter:'本季', thisYear:'本年', all:'全部' }[r] || '全部'
+  return { thisMonth:'本月', lastMonth:'上月', thisQuarter:'本季', thisYear:'本年', lastYear:'去年', all:'全部', custom:'自訂日期' }[r] || '全部'
 }
 // 匯入進度條（讀信在後端一次完成，前端以分段動態進度條呈現）
 function showImportProgress(title, stages) {
