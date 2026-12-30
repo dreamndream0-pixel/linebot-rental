@@ -7096,8 +7096,8 @@ function exportReportCSV() {
   d.byProperty.forEach(function(p){ rows.push([p.title, p.ownerName, mtLabel(p.manageType), p.incomeRent||0, p.incomeUtility||0, p.incomeOther||0, p.income, p.unpaid, (p.opExpense!=null?p.opExpense:p.expense), p.custodyHeld||0, p.ownerCost||0, p.profit, p.pending]) })
   rows.push([]); rows.push(['未收催收清單']); rows.push(['房客','物業','房號','項目','未收','應繳日','逾期天'])
   ;(d.unpaidList||[]).forEach(function(u){ rows.push([u.tenant||'', u.property||'', u.roomLabel||'', u.kind==='RENT'?'租金':'水電', u.amount, u.dueDate?leaseDate(u.dueDate):'', u.overdueDays]) })
-  rows.push([]); rows.push(['收支明細']); rows.push(['收入認列', d.basis === 'accrual' ? '依租期' : '依收款日']); rows.push(['日期','收/支','類別','物業','房號','房客','金額','整筆金額','說明'])
-  ;(d.records||[]).forEach(function(r){ rows.push([leaseDate(r.date), r.type==='INCOME'?'收入':'支出', r.label||'', r.property||'', r.roomLabel||'', r.tenant||'', r.amount, (r.fullAmount!=null?r.fullAmount:r.amount), r.description||'']) })
+  rows.push([]); rows.push(['收支明細']); rows.push(['收入認列', d.basis === 'accrual' ? '依租期' : '依收款日']); rows.push(['日期','收/支','類別','物業','房號','房客','金額','整筆金額','期間起','期間迄','起度數','迄度數','使用度數','單價','說明'])
+  ;(d.records||[]).forEach(function(r){ rows.push([leaseDate(r.date), r.type==='INCOME'?'收入':'支出', r.label||'', r.property||'', r.roomLabel||'', r.tenant||'', r.amount, (r.fullAmount!=null?r.fullAmount:r.amount), r.periodStart?leaseDate(r.periodStart):'', r.periodEnd?leaseDate(r.periodEnd):'', r.usedDegree!=null?r.startDegree:'', r.usedDegree!=null?r.endDegree:'', r.usedDegree!=null?r.usedDegree:'', r.rate||'', r.description||'']) })
   var csv = '﻿' + rows.map(function(r){ return r.map(function(c){ var s = String(c==null?'':c); return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s }).join(',') }).join('\n')
   var blob = new Blob([csv], { type:'text/csv;charset=utf-8;' })
   var url = URL.createObjectURL(blob)
@@ -7131,13 +7131,19 @@ function exportReportPDF() {
     if (r.fullAmount != null && r.fullAmount !== r.amount) t += '｜整筆 ' + n(r.fullAmount) + ' 分攤'
     return t
   }
-  var detail = function(title, list) {
+  var periodText = function(r) { return (r.periodStart || r.periodEnd) ? ((r.periodStart ? leaseDate(r.periodStart) : '') + '~' + (r.periodEnd ? leaseDate(r.periodEnd) : '')) : '' }
+  // util＝true：水電明細，多帶「收費期間／起訖度數／使用度數／單價」
+  var detail = function(title, list, util) {
     var total = list.reduce(function(a, r){ return a + (r.amount||0) }, 0)
-    var body = list.map(function(r){ return '<tr><td>' + leaseDate(r.date) + '</td><td>' + esc(r.label||'') + '</td><td>' + esc(r.property||'') + '</td><td>' + esc(r.roomLabel||'') + '</td><td>' + esc(r.tenant||'') + '</td><td class="r">' + n(r.amount) + '</td><td class="d">' + esc(shortDesc(r)) + '</td></tr>' }).join('') ||
-      '<tr><td colspan="7" class="none">此期間無資料</td></tr>'
-    return '<h2>' + title + '（' + list.length + ' 筆，合計 ' + n(total) + '）</h2>' +
-      '<table><thead><tr><th>日期</th><th>類別</th><th>物業</th><th>房號</th><th>房客</th><th class="r">金額</th><th>說明</th></tr></thead><tbody>' + body +
-      (list.length ? '<tr class="sum"><td colspan="5">合計</td><td class="r">' + n(total) + '</td><td></td></tr>' : '') + '</tbody></table>'
+    var deg = list.reduce(function(a, r){ return a + (r.usedDegree||0) }, 0)
+    var cols = util ? 11 : 7
+    var body = list.map(function(r){
+      var extra = util ? '<td>' + periodText(r) + '</td><td class="r">' + (r.usedDegree != null ? n(r.startDegree) + '→' + n(r.endDegree) : '') + '</td><td class="r">' + (r.usedDegree != null ? n(r.usedDegree) : '') + '</td><td class="r">' + (r.rate ? r.rate : '') + '</td>' : ''
+      return '<tr><td>' + leaseDate(r.date) + '</td><td>' + esc(r.label||'') + '</td><td>' + esc(r.property||'') + '</td><td>' + esc(r.roomLabel||'') + '</td><td>' + esc(r.tenant||'') + '</td>' + extra + '<td class="r">' + n(r.amount) + '</td><td class="d">' + esc(shortDesc(r)) + '</td></tr>' }).join('') ||
+      '<tr><td colspan="' + cols + '" class="none">此期間無資料</td></tr>'
+    return '<h2>' + title + '（' + list.length + ' 筆，合計 ' + n(total) + (util ? '，使用 ' + n(deg) + ' 度' : '') + '）</h2>' +
+      '<table><thead><tr><th>' + (util ? '收款日' : '日期') + '</th><th>類別</th><th>物業</th><th>房號</th><th>房客</th>' + (util ? '<th>收費期間</th><th class="r">起訖度數</th><th class="r">使用度數</th><th class="r">單價</th>' : '') + '<th class="r">金額</th><th>說明</th></tr></thead><tbody>' + body +
+      (list.length ? '<tr class="sum"><td colspan="5">合計</td>' + (util ? '<td></td><td></td><td class="r">' + n(deg) + '</td><td></td>' : '') + '<td class="r">' + n(total) + '</td><td></td></tr>' : '') + '</tbody></table>'
   }
   var incRent = recs.filter(function(r){ return r.type === 'INCOME' && r.category === 'RENT' })
   var incUtil = recs.filter(function(r){ return r.type === 'INCOME' && r.category === 'UTILITY' })
@@ -7161,7 +7167,7 @@ function exportReportPDF() {
     '<h2>總覽</h2>' + kpiHtml +
     '<h2>各物業彙總</h2>' + propHtml +
     '<h2>收入結構</h2>' + catHtml +
-    detail('租金收入明細', incRent) + detail('水電收入明細', incUtil) + (incOther.length ? detail('車位及其他收入明細', incOther) : '') + detail('營業支出明細', opExp) + detail('結算退還明細（押金/預收，非營業支出）', refund) + unpaidHtml +
+    detail('租金收入明細', incRent) + detail('水電收入明細', incUtil, true) + (incOther.length ? detail('車位及其他收入明細', incOther) : '') + detail('營業支出明細', opExp) + detail('結算退還明細（押金/預收，非營業支出）', refund) + unpaidHtml +
     '<div class="foot">' + (isAccrual ? '＊依租期：租金／車位收款按租期天數分攤，只計入落在本期間的部分（收款日列為實際收款日）；水電與其他收入、支出仍依收款日。淨現金流一律依收款日。' : '＊實收＝期間內已入帳收入；') + '押金/預收為保管款，不計入營業收支。未收以期末為準。</div>' +
     '</body></html>'
   var w = window.open('', '_blank')

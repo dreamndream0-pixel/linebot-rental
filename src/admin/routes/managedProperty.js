@@ -941,14 +941,19 @@ router.get('/admin/api/managed-report', async (req, res) => {
 
     // ── 逐筆收支明細（期間內；供報表匯出 PDF / CSV）──
     const records = []
+    const readingById = {}; readings.forEach(rd => { readingById[rd.id] = rd })
     props.forEach(p => rowsByProp[p.id].forEach(x => {
       const r = x.r
       const l = (r.leaseId && leaseById[r.leaseId]) || {}
+      // 水電收款：由說明開頭的 [水電收款 <抄表id>] 找回抄表，帶出收費期間與度數
+      const um = r.category === 'UTILITY' ? /^\[水電收款 ([^\]\s]+)\]/.exec(String(r.description || '')) : null
+      const rd = um ? readingById[um[1]] : null
       records.push({
         date: r.recordDate, property: p.title, roomLabel: l.roomLabel || '', tenant: l.tenantName || '',
         type: r.type, category: r.category || 'OTHER', label: CAT_LABEL[r.category] || r.category || '其他',
         amount: x.amount, fullAmount: r.amount,
-        periodStart: x.pay ? x.pay.periodStart : null, periodEnd: x.pay ? x.pay.periodEnd : null,
+        periodStart: x.pay ? x.pay.periodStart : (rd ? rd.startDate : null), periodEnd: x.pay ? x.pay.periodEnd : (rd ? rd.endDate : null),
+        ...(rd ? { usedDegree: rd.usedDegree, startDegree: rd.startDegree, endDegree: rd.endDegree, rate: rd.rate } : {}),
         description: String(r.description || '').replace(/^\[[^\]]*\]\s*/, ''),
       })
     }))
