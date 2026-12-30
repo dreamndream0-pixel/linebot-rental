@@ -11,6 +11,7 @@ const {
   rentPeriodsOverlap, rentPeriodDuration, buildRentSchedule, buildLeaseRows, buildPendingItems,
 } = require('../../rentSchedule')
 const { writebackRentPayment, writebackUtilityReading } = require('../../ragicWriteback')
+const { allocate: allocateRent } = require('../../rentAccrual')
 
 // 收支帳補建（reconciliation）節流：短時間內重複開啟明細對帳時，跳過防禦性的補建。
 // 顯示的收支數字每次都會重新查詢，補建只是把舊資料/Ragic 匯入補齊，60 秒內略過不影響正確性。
@@ -749,6 +750,11 @@ router.get('/admin/api/managed-report', async (req, res) => {
       if (req.query.to) { end = startOfDay(req.query.to); end.setHours(23, 59, 59, 999) }
     }
     const asOf = end || now  // 未收以期末（或今天）為準
+    // 認列方式：cash＝依收款日（預設）；accrual＝租金／車位依租期按天數分攤，其餘仍依收款日
+    const accrual = req.query.basis === 'accrual'
+    const inRange = d => (!start || new Date(d) >= start) && (!end || new Date(d) <= end)
+    // 期間界線換成同一個日曆日的 UTC 午夜（租期日期以 UTC 午夜儲存），分攤才不受主機時區影響
+    const asUtcDay = d => d ? new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())) : null
 
     // ── 篩選選項（不受目前篩選影響，供下拉選單）──
     const allProps = await prisma.managedProperty.findMany({
@@ -766,7 +772,7 @@ router.get('/admin/api/managed-report', async (req, res) => {
     const props = await prisma.managedProperty.findMany({
       where,
       include: {
-        incomes: dateWhere ? { where: dateWhere } : true,
+        incomes: (dateWhere && !accrual) ? { where: dateWhere } : true,
         payouts: true,
       },
     })
@@ -854,14 +860,48 @@ router.get('/admin/api/managed-report', async (req, res) => {
       String(a.managedTitle).localeCompare(String(b.managedTitle), 'zh-Hant') ||
       String(a.roomLabel).localeCompare(String(b.roomLabel), 'zh-Hant', { numeric: true }))
 
+    // ── 期間內的收支列（rows）：依認列方式決定每筆記錄算進本期的金額 ──
+    const payByRecord = {}
+    leases.forEach(l => [...l.rentPayments].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      .forEach(rp => { if (rp.recordId && !payByRecord[rp.recordId]) payByRecord[rp.recordId] = rp }))
+    const periodOf = r => (r.type === 'INCOME' && (r.category === 'RENT' || r.category === 'PARKING')) ? payByRecord[r.id] : null
+    let deferredIncome = 0  // 期末前已收、但租期落在期末之後的租金（依租期時才計算）
+    const rowsByProp = {}, cashIncomeByProp = {}
+    props.forEach(p => {
+      const rows = []
+      let cashIncome = 0
+      p.incomes.forEach(r => {
+        const within = !accrual || inRange(r.recordDate)
+        if (r.type === 'INCOME' && within) cashIncome += r.amount
+        const pay = accrual ? periodOf(r) : null
+        const part = pay ? allocateRent(r.amount, pay.periodStart, pay.periodEnd, asUtcDay(start), asUtcDay(end)) : null
+        if (part == null) { if (within) rows.push({ r, amount: r.amount, pay: null }); return }
+        if (part !== 0) rows.push({ r, amount: part, pay })
+        if (end && new Date(r.recordDate) <= end) {
+          deferredIncome += allocateRent(r.amount, pay.periodStart, pay.periodEnd, new Date(asUtcDay(end).getTime() + 86400000), null) || 0
+        }
+      })
+      rowsByProp[p.id] = rows; cashIncomeByProp[p.id] = cashIncome
+    })
+    const sumRows = (rows, f) => rows.filter(x => f(x.r)).reduce((s, x) => s + x.amount, 0)
+
     // ── 逐物業彙總 ──
     let actualIncome = 0, expenseTotal = 0, operatingExpenseTotal = 0, custodyRefundTotal = 0, mgmtFeeTotal = 0, paidOutTotal = 0, pendingPayout = 0
-    let unpaidRentTotal = 0, unpaidUtilTotal = 0, profitTotal = 0, ownerCostTotal = 0
+    let unpaidRentTotal = 0, unpaidUtilTotal = 0, profitTotal = 0, ownerCostTotal = 0, cashIncomeTotal = 0
+    let incomeRentTotal = 0, incomeUtilityTotal = 0, incomeOtherTotal = 0, utilityExpenseTotal = 0
     const byProperty = props.map(p => {
-      const income = p.incomes.filter(r => r.type === 'INCOME').reduce((s, r) => s + r.amount, 0)  // 期間實收
-      const expense = p.incomes.filter(r => r.type === 'EXPENSE').reduce((s, r) => s + r.amount, 0)
+      const rows = rowsByProp[p.id]
+      const income = sumRows(rows, r => r.type === 'INCOME')  // 期間實收（依租期時為分攤後的收入）
+      // 收入拆成 租金／水電／車位及其他，報表分開列示
+      const incomeRent = sumRows(rows, r => r.type === 'INCOME' && r.category === 'RENT')
+      const incomeUtility = sumRows(rows, r => r.type === 'INCOME' && r.category === 'UTILITY')
+      const incomeOther = income - incomeRent - incomeUtility
+      const utilityExpense = sumRows(rows, r => r.type === 'EXPENSE' && r.category === 'UTILITY')
+      incomeRentTotal += incomeRent; incomeUtilityTotal += incomeUtility; incomeOtherTotal += incomeOther; utilityExpenseTotal += utilityExpense
+      const expense = sumRows(rows, r => r.type === 'EXPENSE')
+      cashIncomeTotal += cashIncomeByProp[p.id]
       // 結算退款（押金/預收退還）屬「保管款退還」，非營業支出——單獨拆出，不計入營業損益
-      const custodyRefund = p.incomes.filter(r => r.type === 'EXPENSE' && r.category === '退款').reduce((s, r) => s + r.amount, 0)
+      const custodyRefund = sumRows(rows, r => r.type === 'EXPENSE' && r.category === '退款')
       const opExpense = expense - custodyRefund   // 營業支出（不含保管款退還）
       const mgmtFee = p.payouts.reduce((s, r) => s + r.mgmtFee, 0)
       const paidOut = p.payouts.filter(r => r.status === 'PAID').reduce((s, r) => s + r.payoutAmount, 0)
@@ -881,31 +921,34 @@ router.get('/admin/api/managed-report', async (req, res) => {
 
       return {
         id: p.id, title: p.title, ownerName: p.ownerName, manageType: p.manageType,
-        income, expense, opExpense, custodyRefund, custodyHeld: custodyByProp[p.id] || 0,
+        income, incomeRent, incomeUtility, incomeOther, utilityExpense,
+        expense, opExpense, custodyRefund, custodyHeld: custodyByProp[p.id] || 0,
         mgmtFee, paidOut, pending, unpaidRent, unpaidUtil,
         unpaid: unpaidRent + unpaidUtil, ownerCost, leaseCost: p.leaseCost || 0, ownerMonths, profit,
       }
     })
-    const netCashflow = actualIncome - expenseTotal - paidOutTotal
+    const netCashflow = cashIncomeTotal - expenseTotal - paidOutTotal  // 現金流一律依收款日
 
     // ── 收入分類（期間內，依 category）──
     const CAT_LABEL = { RENT: '租金', UTILITY: '水電', PARKING: '車位', REPAIR: '維修', OTHER: '其他' }
     const catMap = {}
-    props.forEach(p => p.incomes.filter(r => r.type === 'INCOME').forEach(r => {
-      const c = r.category || 'OTHER'
-      catMap[c] = (catMap[c] || 0) + r.amount
+    props.forEach(p => rowsByProp[p.id].filter(x => x.r.type === 'INCOME').forEach(x => {
+      const c = x.r.category || 'OTHER'
+      catMap[c] = (catMap[c] || 0) + x.amount
     }))
     const incomeByCategory = Object.keys(catMap).map(k => ({ category: k, label: CAT_LABEL[k] || k, amount: catMap[k] }))
       .sort((a, b) => b.amount - a.amount)
 
     // ── 逐筆收支明細（期間內；供報表匯出 PDF / CSV）──
     const records = []
-    props.forEach(p => p.incomes.forEach(r => {
+    props.forEach(p => rowsByProp[p.id].forEach(x => {
+      const r = x.r
       const l = (r.leaseId && leaseById[r.leaseId]) || {}
       records.push({
         date: r.recordDate, property: p.title, roomLabel: l.roomLabel || '', tenant: l.tenantName || '',
         type: r.type, category: r.category || 'OTHER', label: CAT_LABEL[r.category] || r.category || '其他',
-        amount: r.amount,
+        amount: x.amount, fullAmount: r.amount,
+        periodStart: x.pay ? x.pay.periodStart : null, periodEnd: x.pay ? x.pay.periodEnd : null,
         description: String(r.description || '').replace(/^\[[^\]]*\]\s*/, ''),
       })
     }))
@@ -927,10 +970,27 @@ router.get('/admin/api/managed-report', async (req, res) => {
       const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
       if (trendMap[k]) { if (r.type === 'INCOME') trendMap[k].income += r.amount; else trendMap[k].expense += r.amount }
     })
+    if (accrual) {
+      // 依租期：每月收入改用分攤後的金額（props.incomes 在此模式下為全部記錄）
+      Object.keys(trendMap).forEach(k => { trendMap[k].income = 0 })
+      const months = Object.keys(trendMap).map(k => {
+        const [yy, mm] = k.split('-').map(Number)
+        return { k, from: new Date(yy, mm - 1, 1), to: new Date(yy, mm, 0, 23, 59, 59, 999) }
+      })
+      props.forEach(p => p.incomes.filter(r => r.type === 'INCOME').forEach(r => {
+        const pay = periodOf(r)
+        months.forEach(m => {
+          const part = pay ? allocateRent(r.amount, pay.periodStart, pay.periodEnd, asUtcDay(m.from), asUtcDay(m.to)) : null
+          if (part != null) trendMap[m.k].income += part
+          else if (new Date(r.recordDate) >= m.from && new Date(r.recordDate) <= m.to) trendMap[m.k].income += r.amount
+        })
+      }))
+    }
     const trend = Object.keys(trendMap).sort().map(k => ({ month: k, income: trendMap[k].income, expense: trendMap[k].expense }))
 
     res.json({
       range, from: start, to: end,
+      basis: accrual ? 'accrual' : 'cash',
       incomeByCategory,
       records,
       unpaidList: unpaidList.slice(0, 200),
@@ -940,6 +1000,10 @@ router.get('/admin/api/managed-report', async (req, res) => {
       summary: {
         count: props.length,
         actualIncome, expense: expenseTotal, mgmtFee: mgmtFeeTotal,
+        incomeRent: incomeRentTotal, incomeUtility: incomeUtilityTotal, incomeOther: incomeOtherTotal,
+        utilityExpense: utilityExpenseTotal,  // 繳出去的水電費（營業支出中的水電）
+        cashIncome: cashIncomeTotal,          // 依收款日的實收（現金流用）
+        deferredIncome: accrual ? deferredIncome : 0,  // 已收、租期在期末之後的租金
         // 營業支出（不含保管款退還）＋保管款（押金/預收）獨立呈現，讓損益不被保管款進出扭曲
         operatingExpense: operatingExpenseTotal,
         custodyRefund: custodyRefundTotal,  // 本期結算退還的押金/預收
