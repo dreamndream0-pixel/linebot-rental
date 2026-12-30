@@ -7121,9 +7121,15 @@ function exportReportPDF() {
   var catHtml = '<table class="narrow"><thead><tr><th>類別</th><th class="r">金額</th></tr></thead><tbody>' +
     (d.incomeByCategory||[]).map(function(c){ return '<tr><td>' + esc(c.label) + '</td><td class="r">' + n(c.amount) + '</td></tr>' }).join('') +
     '<tr class="sum"><td>合計</td><td class="r">' + n(s.actualIncome) + '</td></tr></tbody></table>'
+  var shortDesc = function(r) {
+    var t = String(r.description || '')
+    if (r.tenant) t = t.split(r.tenant).join('')
+    if (r.roomLabel) t = t.split('(' + r.roomLabel + ')').join('')
+    return t.replace(/^(車位租金|租金|水電費)\s*/, '').replace(/\s+/g, ' ').trim()
+  }
   var detail = function(title, list) {
     var total = list.reduce(function(a, r){ return a + (r.amount||0) }, 0)
-    var body = list.map(function(r){ return '<tr><td>' + leaseDate(r.date) + '</td><td>' + esc(r.label||'') + '</td><td>' + esc(r.property||'') + '</td><td>' + esc(r.roomLabel||'') + '</td><td>' + esc(r.tenant||'') + '</td><td class="r">' + n(r.amount) + '</td><td class="d">' + esc(r.description||'') + '</td></tr>' }).join('') ||
+    var body = list.map(function(r){ return '<tr><td>' + leaseDate(r.date) + '</td><td>' + esc(r.label||'') + '</td><td>' + esc(r.property||'') + '</td><td>' + esc(r.roomLabel||'') + '</td><td>' + esc(r.tenant||'') + '</td><td class="r">' + n(r.amount) + '</td><td class="d">' + esc(shortDesc(r)) + '</td></tr>' }).join('') ||
       '<tr><td colspan="7" class="none">此期間無資料</td></tr>'
     return '<h2>' + title + '（' + list.length + ' 筆，合計 ' + n(total) + '）</h2>' +
       '<table><thead><tr><th>日期</th><th>類別</th><th>物業</th><th>房號</th><th>房客</th><th class="r">金額</th><th>說明</th></tr></thead><tbody>' + body +
@@ -7136,14 +7142,14 @@ function exportReportPDF() {
   var unpaidHtml = '<h2>未收清單（' + unpaid.length + ' 筆）</h2><table><thead><tr><th>房客</th><th>物業</th><th>房號</th><th>項目</th><th class="r">未收</th><th>應繳日</th><th class="r">逾期天</th></tr></thead><tbody>' +
     (unpaid.map(function(u){ return '<tr><td>' + esc(u.tenant||'') + '</td><td>' + esc(u.property||'') + '</td><td>' + esc(u.roomLabel||'') + '</td><td>' + (u.kind==='RENT'?'租金':'水電') + '</td><td class="r">' + n(u.amount) + '</td><td>' + (u.dueDate?leaseDate(u.dueDate):'') + '</td><td class="r">' + u.overdueDays + '</td></tr>' }).join('') || '<tr><td colspan="7" class="none">無未收款項</td></tr>') +
     '</tbody></table>'
-  var css = 'body{font-family:-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;color:#222;margin:24px;font-size:12px;}' +
+  var css = 'body{font-family:-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;color:#222;margin:24px;font-size:10px;min-width:700px;}' +
     'h1{font-size:20px;margin:0 0 4px;}h2{font-size:14px;margin:22px 0 6px;color:#4A6741;}.meta{color:#666;font-size:12px;margin-bottom:14px;}' +
-    'table{width:100%;border-collapse:collapse;}th,td{border:1px solid #CCC;padding:4px 6px;text-align:left;vertical-align:top;}thead th{background:#F1EDE5;}' +
-    'thead{display:table-header-group;}tr{page-break-inside:avoid;}.r{text-align:right;white-space:nowrap;}.d{font-size:11px;color:#444;}.none{text-align:center;color:#999;}' +
+    'table{width:100%;border-collapse:collapse;}th,td{border:1px solid #CCC;padding:3px 5px;text-align:left;vertical-align:top;white-space:nowrap;}thead th{background:#F1EDE5;}' +
+    'thead{display:table-header-group;}tr{page-break-inside:avoid;}.r{text-align:right;white-space:nowrap;}.d{font-size:9px;color:#444;max-width:230px;overflow:hidden;text-overflow:ellipsis;}.none{text-align:center;color:#999;}' +
     '.sum td{font-weight:700;background:#F7F5F0;}.kpi{width:auto;min-width:320px;}.kpi th{background:#F1EDE5;font-weight:400;}.kpi td{text-align:right;font-weight:700;}.narrow{width:auto;min-width:240px;}' +
     '.bar{background:#FFF8E1;border:1px solid #E5C76B;border-radius:8px;padding:10px 12px;margin-bottom:16px;font-size:13px;}.bar button{font-size:14px;padding:6px 14px;margin-right:10px;border:none;border-radius:8px;background:#4A6741;color:#fff;font-weight:700;}' +
     '.foot{margin-top:16px;color:#888;font-size:11px;}@media print{.bar{display:none;}body{margin:0;}}@page{size:A4;margin:12mm;}'
-  var html = '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>收支報表_' + REPORT_FILTER.range + '_' + new Date().toISOString().slice(0,10) + '</title><style>' + css + '</style></head><body>' +
+  var html = '<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=760"><title>收支報表_' + REPORT_FILTER.range + '_' + new Date().toISOString().slice(0,10) + '</title><style>' + css + '</style></head><body>' +
     '<div class="bar"><button onclick="window.print()">列印／另存 PDF</button>在列印畫面的「印表機／目的地」選「另存為 PDF」；手機請在列印預覽按分享後儲存。</div>' +
     '<h1>收支報表</h1><div class="meta">期間：' + esc(period) + '　範圍：' + esc(scope) + '　製表日：' + leaseDate(new Date()) + '</div>' +
     '<h2>總覽</h2>' + kpiHtml +
